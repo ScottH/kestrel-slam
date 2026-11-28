@@ -266,6 +266,7 @@ void visit(V& v, LoopClosureConfig& c) {
   v.field("loop_max_chi2", c.loop_max_chi2);
   v.field("reloc_agreement_m", c.reloc_agreement_m);
   v.field("reloc_agreement_deg", c.reloc_agreement_deg);
+  v.field("reloc_min_separation_s", c.reloc_min_separation_s);
 }
 
 template <class V>

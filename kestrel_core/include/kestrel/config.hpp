@@ -166,6 +166,11 @@ struct LoopClosureConfig {
   /// relocalization would put the robot in the wrong place with full confidence.
   double reloc_agreement_m = 0.3;
   double reloc_agreement_deg = 3.0;
+  /// ... and be at least this far apart in time, so their agreement also checks the odometry in
+  /// between. Two matches 0.1 s apart see nearly the same image and agree almost by
+  /// construction: on TUM-VI room5 started mid-motion (unconverged, tilted VIO) that accepted a
+  /// relocalization 15° off, which the fixed map then could not undo.
+  double reloc_min_separation_s = 1.0;
 };
 
 /// Lifelong map management and the dense voxel map.

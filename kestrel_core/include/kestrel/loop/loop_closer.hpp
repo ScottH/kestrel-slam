@@ -181,7 +181,7 @@ class LoopCloser {
   std::vector<MapEdge> pending_;   ///< odometry edges of the session before relocalization
   struct Hypothesis {
     int query_id, match_id, inliers;
-    double score;
+    double t, score;
     gtsam::Pose3 T_match_query, T_map_odom;
   };
   std::deque<Hypothesis> hypotheses_;

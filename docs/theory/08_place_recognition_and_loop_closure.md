@@ -202,7 +202,11 @@ unrelated frame appears when a **session** starts in a **saved map**.
 A false loop bends the map. A false relocalization is worse: the robot believes, with full
 confidence, that it is somewhere else. Kestrel therefore accepts a relocalization only when
 **two verified matches from different keyframes agree** on $T_{\text{map}\leftarrow\text{odom}}$
-(within 0.3 m and 3°, `loop_closure.reloc_agreement_*`). Each match has already passed the
+(within 0.3 m and 3°, `loop_closure.reloc_agreement_*`), and that are **at least 1 s apart**
+(`reloc_min_separation_s`), so the agreement also checks the odometry between them. Two
+matches 0.1 s apart see nearly the same image and agree almost automatically: on TUM-VI room5
+started mid-motion, with the VIO still unconverged and tilted, that accepted a
+relocalization 15° off. The fixed map then rejected every later, correct loop (168 of them). Each match has already passed the
 normalized BoW score and ≥ 80 PnP inliers. Two wrong matches agreeing on the same transform by
 chance is very unlikely, because a wrong match puts the robot somewhere random. Requiring that
 agreement replaces the temporal-consistency check of §4 during relocalization.

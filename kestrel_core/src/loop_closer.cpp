@@ -231,12 +231,15 @@ void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) 
     T_map_match = optimized_.at(match_id);
   }
   // Where this match says the session's odometry frame sits in the map.
-  const Hypothesis h{query.id, match_id, inliers, score, T_mb_qb,
+  const Hypothesis h{query.id, match_id, inliers, query.t, score, T_mb_qb,
                      T_map_match * T_mb_qb * query.T_odom_body.inverse()};
+  // Forget hypotheses older than 10 s: the odometry between them would carry too much drift.
+  while (!hypotheses_.empty() && h.t - hypotheses_.front().t > 10.0) hypotheses_.pop_front();
   const Hypothesis* agreeing = nullptr;
   for (const auto& o : hypotheses_) {
     const gtsam::Pose3 d = o.T_map_odom.between(h.T_map_odom);
-    if (o.query_id != h.query_id && d.translation().norm() < config_.reloc_agreement_m &&
+    if (h.t - o.t >= config_.reloc_min_separation_s &&
+        d.translation().norm() < config_.reloc_agreement_m &&
         gtsam::Rot3::Logmap(d.rotation()).norm() * 180.0 / M_PI < config_.reloc_agreement_deg) {
       agreeing = &o;
       break;
@@ -246,7 +249,6 @@ void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) 
     KLOG_DEBUG("relocalization hypothesis: keyframe " << query.id << " ↔ map " << match_id << ", "
                                                       << inliers << " inliers");
     hypotheses_.push_back(h);
-    if (hypotheses_.size() > 20) hypotheses_.pop_front();
     return;
   }
 

@@ -118,7 +118,8 @@ TEST_F(KeyframeMapTest, SaveLoadIsBitExactAndSecondSessionRelocalizes) {
   }
   ASSERT_TRUE(b.relocalized()) << "session B never relocalized";
   std::printf("[reloc] relocalized at keyframe %d of session B\n", relocalized_at);
-  EXPECT_LE(relocalized_at, 3);
+  // Keyframes are 0.5 s apart and the two agreeing matches must be ≥ 1 s apart.
+  EXPECT_LE(relocalized_at, 5);
 
   // The recovered map ← odom is the inverse of the unknown offset.
   const gtsam::Pose3 err = b.mapFromOdom().between(T_oB_world.inverse());

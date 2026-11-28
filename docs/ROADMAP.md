@@ -27,7 +27,7 @@ this file tracks *what is done* and *what is next*.
 | M3 | Sliding-window VIO (GTSAM fixed-lag smoother) | ✅ merged (PR #5) |
 | M4 | Dynamic-object robustness | 🟡 built and verified on simulated + injected objects; D8/D9 recordings pending |
 | M5 | Loop closure (FBoW + PnP + iSAM2 pose graph) | ✅ merged (PR #7); precision follow-ups open |
-| M6 | Multi-session maps & relocalization | ⬜ |
+| M6 | Multi-session maps & relocalization | 🟡 built; EuRoC MH_03–05 and D11/D12 pending |
 | M7 | Lifelong mapping (persistence filters) | ⬜ |
 | M8 | Voxel map & change detection | ⬜ |
 | M9 | ROS 2 node & Nav2 integration | ⬜ |
@@ -313,20 +313,36 @@ aliasing: repetitive corridors/aisles).
 ## M6 — Multi-session maps & relocalization
 
 **Build**
-- [ ] Map serialization (keyframes, descriptors, 3D points, pose graph, persistence state), versioned
-- [ ] Load map as a fixed prior; relocalize; publish `map → odom` only once relocalized
-- [ ] Sequence handling: reset/tracking loss → new sequence → merge on cross-sequence loop
-- [ ] `save_map` / `load_map` / `reset` services
+- [x] Map serialization (`kestrel/map/keyframe_map.hpp`): keyframes (session, time, pose,
+      keypoints, ORB descriptors, stereo 3D points), pose-graph edges with noise, sessions,
+      camera and vocabulary metadata; versioned (v1); OpenCV FileStorage, gzip + base64
+- [ ] Persistence state per map point in the file (with M7)
+- [x] Load map as a fixed prior (`mapping.fix_loaded_map`, default) or refinable; relocalize by two
+      agreeing verified matches; `map → odom` valid only once relocalized (`Output::localized`)
+- [x] Session joins the map's pose graph at relocalization, inserted already in the map frame
+      (theory ch. 08 §7)
+- [x] Sequence handling: *not needed within a run*. The VIO restarts in the same odom frame after
+      a failure (ch. 06), so tracking loss leaves drift for loop closure, not a new frame. New
+      frames come from sessions, which merge on relocalization.
+- [x] `SlamSystem::saveMap / loadMap`, `run_vio --save-map / --load-map`
+- [ ] `save_map` / `load_map` / `reset` ROS services (with the node, M9)
+- [ ] Keyframe culling / map size management (maps are ~50–90 MB per sequence today, M7)
 
 **Verify**
-- [ ] Save → load round-trip is bit-exact
-- [ ] Synthetic: two sessions with an unknown offset merge into one consistent frame
+- [x] Save → load round-trip is bit-exact (`test_keyframe_map`)
+- [x] Synthetic: a second session with an unknown offset (69° yaw, 6 m) relocalizes at its 3rd
+      keyframe and recovers the offset to 1.5 mm / 0.02°; merged map has both sessions
+- [x] `tools/relocalization_report.py`: time to relocalize and cross-session consistency (session 2
+      through session 1's ground-truth alignment, no re-alignment) on EuRoC + TUM-VI pairs,
+      including mid-sequence starts (`docs/benchmarks.md`)
 
 **Data**: EuRoC MH_01 → MH_02–05; **D11** (two sessions, same place, different days);
 **D12** (kidnapped robot: cover the lens mid-run).
 
 **Exit**
-- [ ] Relocalization succeeds within 5 s on MH_02–05 against an MH_01 map
+- [ ] Relocalization succeeds within 5 s on MH_02–05 against an MH_01 map. MH_02: 1.1 s, 3.4 cm
+      cross-session (also from mid-sequence: 1.1 s, 4.0 cm); TUM-VI room1 map → rooms 2–6:
+      1.1–2.6 s, 2.0–2.9 cm. MH_03–05 pending download
 - [ ] D11: second session relocalizes and merges; consistency error < 5 cm at revisited markers
 - [ ] D12: recovers from the lens cover and re-merges without manual action
 

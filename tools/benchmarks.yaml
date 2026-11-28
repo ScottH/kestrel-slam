@@ -23,6 +23,9 @@ sequences:
   - {name: tumvi_room6, group: TUM-VI, dataset: tumvi/room6_512_16, config: kestrel_core/config/tumvi_512.yaml}
   - {name: euroc_MH_01_easy, group: EuRoC, dataset: euroc/MH_01_easy, config: kestrel_core/config/euroc.yaml}
   - {name: euroc_MH_02_easy, group: EuRoC, dataset: euroc/MH_02_easy, config: kestrel_core/config/euroc.yaml}
+  - {name: euroc_MH_03_medium, group: EuRoC, dataset: euroc/MH_03_medium, config: kestrel_core/config/euroc.yaml}
+  - {name: euroc_MH_04_difficult, group: EuRoC, dataset: euroc/MH_04_difficult, config: kestrel_core/config/euroc.yaml}
+  - {name: euroc_MH_05_difficult, group: EuRoC, dataset: euroc/MH_05_difficult, config: kestrel_core/config/euroc.yaml}
 
 # Regression tolerances (current vs. tools/regression_baseline.json).
 tolerances:
@@ -31,6 +34,24 @@ tolerances:
   wrong_loops: 0          # no additional wrong loops
   resets: 0               # no additional resets
   loops_min_fraction: 0.5 # at least half the baseline's loop closures
+
+# Multi-session pairs for tools/relocalization_report.py (M6): a map from `map`, relocalization
+# of `query` in it. Both must share a ground-truth frame (EuRoC Machine Hall; TUM-VI rooms).
+relocalization:
+  - {map: euroc_MH_01_easy, query: euroc_MH_02_easy}
+  - {map: euroc_MH_02_easy, query: euroc_MH_01_easy}
+  - {map: euroc_MH_01_easy, query: euroc_MH_03_medium}
+  - {map: euroc_MH_01_easy, query: euroc_MH_04_difficult}
+  - {map: euroc_MH_01_easy, query: euroc_MH_05_difficult}
+  - {map: tumvi_room1, query: tumvi_room2}
+  - {map: tumvi_room1, query: tumvi_room3}
+  - {map: tumvi_room1, query: tumvi_room4}
+  - {map: tumvi_room1, query: tumvi_room5}
+  - {map: tumvi_room1, query: tumvi_room6}
+  # Waking up mid-sequence, already moving, somewhere in the map (approximates a kidnapped start):
+  - {map: euroc_MH_01_easy, query: euroc_MH_02_easy, query_options: ["--start-frame", "1500"]}
+  - {map: tumvi_room1, query: tumvi_room3, query_options: ["--start-frame", "1200"]}
+  - {map: tumvi_room1, query: tumvi_room5, query_options: ["--start-frame", "1200"]}
 
 # Quick CI regression test (`regression_report.py --ci`, run by .github/workflows/ci.yml).
 # Short clips cut with tools/make_ci_clip.py and published as the release asset

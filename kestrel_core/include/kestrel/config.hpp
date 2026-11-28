@@ -161,6 +161,16 @@ struct LoopClosureConfig {
   /// A loop whose edge still has chi² above this after optimization is removed again
   /// (22.5 = 99.9 % quantile of chi² with 6 degrees of freedom).
   double loop_max_chi2 = 22.5;
+  /// Relocalization in a loaded map (M6): two verified matches from different keyframes must
+  /// agree on map ← odom within these bounds before the session joins the map. A wrong
+  /// relocalization would put the robot in the wrong place with full confidence.
+  double reloc_agreement_m = 0.3;
+  double reloc_agreement_deg = 3.0;
+  /// ... and be at least this far apart in time, so their agreement also checks the odometry in
+  /// between. Two matches 0.1 s apart see nearly the same image and agree almost by
+  /// construction: on TUM-VI room5 started mid-motion (unconverged, tilted VIO) that accepted a
+  /// relocalization 15° off, which the fixed map then could not undo.
+  double reloc_min_separation_s = 1.0;
 };
 
 /// Lifelong map management and the dense voxel map.
@@ -174,6 +184,8 @@ struct MappingConfig {
   double persistence_false_alarm_probability = 0.05;         ///< P(detected | gone)
   double persistence_prune_threshold = 0.1;  ///< posterior below which points are removed
   std::string map_path;                      ///< map to load at start-up (empty → none)
+  /// Localize in the loaded map without changing it (true), or let this session refine it.
+  bool fix_loaded_map = true;
 };
 
 /// The complete configuration.

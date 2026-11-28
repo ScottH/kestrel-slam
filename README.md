@@ -3,7 +3,8 @@
 **Stereo-inertial SLAM for ROS 2 with loop closure and lifelong mapping in changing environments,
 built for the Orbbec Gemini 335L / 335Lg and written as teaching code.**
 
-> 🚧 **Status: M0–M3 and M5 merged; M4 (dynamic objects) in review — mean ATE over TUM-VI + EuRoC:
+> 🚧 **Status: M0–M5 merged; M6 (multi-session maps) in review — relocalizes in a saved map within
+> 1–3 s at 2–4 cm cross-session error; mean ATE over TUM-VI + EuRoC:
 > 7.7 cm odometry → 2.3 cm SLAM, no resets, and robust to a large object crossing the view
 > ([benchmarks](docs/benchmarks.md)).** The SLAM
 > algorithms are being built milestone

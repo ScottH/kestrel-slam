@@ -10,6 +10,7 @@
 #include <gtsam/slam/BetweenFactor.h>
 #include <gtsam/slam/PriorFactor.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <opencv2/calib3d.hpp>
@@ -17,6 +18,7 @@
 #include <opencv2/features2d.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/video/tracking.hpp>
+#include <stdexcept>
 
 #include "kestrel/common/logging.hpp"
 
@@ -109,12 +111,191 @@ std::vector<LoopEvent> LoopCloser::loops() const {
   return loops_;
 }
 
-std::vector<std::tuple<int, double, gtsam::Pose3>> LoopCloser::keyframePoses() const {
+std::vector<std::tuple<int, double, gtsam::Pose3>> LoopCloser::keyframePoses(
+    bool include_map) const {
   std::lock_guard<std::mutex> lock(state_mutex_);
   std::vector<std::tuple<int, double, gtsam::Pose3>> out;
   out.reserve(optimized_.size());
-  for (const auto& [id, pose] : optimized_) out.emplace_back(id, times_.at(id), pose);
+  for (const auto& [id, pose] : optimized_) {
+    if (include_map || id / kSessionIdStride == session_) out.emplace_back(id, times_.at(id), pose);
+  }
   return out;
+}
+
+bool LoopCloser::relocalized() const {
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  return !map_loaded_ || relocalized_;
+}
+
+double LoopCloser::relocalizationTime() const {
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  return relocalization_t_;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Maps across sessions (M6)
+// ------------------------------------------------------------------------------------------------
+
+void LoopCloser::loadMap(const KeyframeMap& map, bool fixed) {
+  if (!records_.empty()) throw std::logic_error("LoopCloser::loadMap: call before any keyframe");
+  const auto& K_rig = *rig_->calibration();
+  if (std::abs(map.fx - K_rig.fx()) > 1.0 || std::abs(map.baseline - K_rig.baseline()) > 1e-3) {
+    KLOG_WARN("map: recorded with fx " << map.fx << ", baseline " << map.baseline
+                                       << "; this camera has fx " << K_rig.fx() << ", baseline "
+                                       << K_rig.baseline() << " — relocalization may suffer");
+  }
+  gtsam::NonlinearFactorGraph graph;
+  gtsam::Values values;
+  int max_session = -1;
+  for (const auto& k : map.keyframes) {
+    Record r{k.id, k.session, k.t, k.T_map_body, KeyframeFeatures{}};
+    r.features.rectified = k.keypoints;
+    r.features.descriptors = k.descriptors;
+    r.features.points = k.points;
+    for (const auto& p : k.points) r.features.with_depth += std::isfinite(p.z);
+    if (recognizer_ && !k.descriptors.empty()) recognizer_->add(k.id, k.descriptors);
+    values.insert(K(k.id), k.T_map_body);
+    // A fixed map: every keyframe is pinned. Otherwise only the first one fixes the gauge.
+    if (fixed || records_.empty()) {
+      graph.addPrior(K(k.id), k.T_map_body,
+                     gtsam::noiseModel::Isotropic::Sigma(6, fixed ? 1e-4 : 1e-6));
+    }
+    records_.emplace(k.id, std::move(r));
+    max_session = std::max(max_session, k.session);
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    optimized_[k.id] = k.T_map_body;
+    times_[k.id] = k.t;
+  }
+  for (const auto& e : map.edges) {
+    if (!values.exists(K(e.from)) || !values.exists(K(e.to))) continue;
+    graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
+        K(e.from), K(e.to), e.T_from_to, gtsam::noiseModel::Diagonal::Sigmas(e.sigmas));
+    edges_.push_back(e);
+  }
+  if (!values.empty()) isam_->update(graph, values);
+  map_loaded_ = true;
+  loaded_ = map;
+  loaded_.keyframes.clear();
+  loaded_.edges.clear();
+  for (const auto& s : map.sessions) max_session = std::max(max_session, s.index);
+  session_ = max_session + 1;
+  id_offset_ = session_ * kSessionIdStride;
+  KLOG_INFO("map: " << map.keyframes.size() << " keyframes, " << map.edges.size() << " edges, "
+                    << map.sessions.size() << " session(s) loaded" << (fixed ? " (fixed)" : "")
+                    << "; this is session " << session_);
+}
+
+KeyframeMap LoopCloser::exportMap(const std::string& session_name) const {
+  KeyframeMap map;
+  map.sessions = loaded_.sessions;
+  map.vocabulary = loaded_.vocabulary;
+  const auto& K_rig = *rig_->calibration();
+  map.fx = K_rig.fx();
+  map.fy = K_rig.fy();
+  map.cx = K_rig.px();
+  map.cy = K_rig.py();
+  map.baseline = K_rig.baseline();
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  MapSession current{session_, session_name, 0.0, 0};
+  for (const auto& [id, r] : records_) {
+    const auto pose = optimized_.find(id);
+    if (pose == optimized_.end()) continue;  // not in the graph (session not relocalized)
+    MapKeyframe k;
+    k.id = id;
+    k.session = r.session;
+    k.t = r.t;
+    k.T_map_body = pose->second;
+    k.keypoints = r.features.rectified;
+    k.descriptors = r.features.descriptors;
+    k.points = r.features.points;
+    if (r.session == session_) {
+      if (current.keyframes++ == 0) current.t_start = r.t;
+    }
+    map.keyframes.push_back(std::move(k));
+  }
+  if (current.keyframes > 0) map.sessions.push_back(current);
+  map.edges = edges_;
+  return map;
+}
+
+void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) {
+  const Record& match = records_.at(match_id);
+  gtsam::Pose3 T_mc_qc;
+  const int inliers = verify(match.features, query.features, &T_mc_qc);
+  if (inliers < config_.min_inliers) return;
+  const gtsam::Pose3& T_B_C = rig_->bodyToRectifiedLeft();
+  const gtsam::Pose3 T_mb_qb = T_B_C * T_mc_qc * T_B_C.inverse();
+  gtsam::Pose3 T_map_match;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    T_map_match = optimized_.at(match_id);
+  }
+  // Where this match says the session's odometry frame sits in the map.
+  const Hypothesis h{query.id,
+                     match_id,
+                     inliers,
+                     query.t,
+                     score,
+                     T_mb_qb,
+                     T_map_match * T_mb_qb * query.T_odom_body.inverse()};
+  // Forget hypotheses older than 10 s: the odometry between them would carry too much drift.
+  while (!hypotheses_.empty() && h.t - hypotheses_.front().t > 10.0) hypotheses_.pop_front();
+  const Hypothesis* agreeing = nullptr;
+  for (const auto& o : hypotheses_) {
+    const gtsam::Pose3 d = o.T_map_odom.between(h.T_map_odom);
+    if (h.t - o.t >= config_.reloc_min_separation_s &&
+        d.translation().norm() < config_.reloc_agreement_m &&
+        gtsam::Rot3::Logmap(d.rotation()).norm() * 180.0 / M_PI < config_.reloc_agreement_deg) {
+      agreeing = &o;
+      break;
+    }
+  }
+  if (!agreeing) {
+    KLOG_DEBUG("relocalization hypothesis: keyframe " << query.id << " ↔ map " << match_id << ", "
+                                                      << inliers << " inliers");
+    hypotheses_.push_back(h);
+    return;
+  }
+
+  // Two independent matches agree: insert the session into the map's pose graph, already
+  // transformed by the agreed map ← odom, with its odometry edges and the two loop edges.
+  gtsam::NonlinearFactorGraph graph;
+  gtsam::Values values;
+  for (const auto& [id, r] : records_) {
+    if (r.session == session_) values.insert(K(id), h.T_map_odom * r.T_odom_body);
+  }
+  for (const auto& e : pending_) {
+    graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
+        K(e.from), K(e.to), e.T_from_to, gtsam::noiseModel::Diagonal::Sigmas(e.sigmas));
+    edges_.push_back(e);
+  }
+  pending_.clear();
+  const gtsam::Vector6 loop_sigmas =
+      (gtsam::Vector6() << gtsam::Vector3::Constant(config_.loop_sigma_rot),
+       gtsam::Vector3::Constant(config_.loop_sigma_trans))
+          .finished();
+  std::vector<LoopEvent> events;
+  for (const Hypothesis* x : {agreeing, &h}) {
+    graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
+        K(x->match_id), K(x->query_id), x->T_match_query,
+        gtsam::noiseModel::Diagonal::Sigmas(loop_sigmas));
+    edges_.push_back(MapEdge{x->match_id, x->query_id, x->T_match_query, loop_sigmas, true});
+    events.push_back(LoopEvent{x->query_id, x->match_id, records_.at(x->query_id).t,
+                               records_.at(x->match_id).t, x->T_match_query, x->inliers, x->score});
+  }
+  isam_->update(graph, values);
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    relocalized_ = true;
+    relocalization_t_ = query.t;
+    for (auto& e : events) loops_.push_back(e);
+  }
+  hypotheses_.clear();
+  optimize(5);
+  KLOG_INFO("relocalized at t=" << query.t << ": keyframes " << agreeing->query_id << ", "
+                                << h.query_id << " ↔ map " << agreeing->match_id << ", "
+                                << h.match_id << " (" << h.inliers << " inliers); map ← odom "
+                                << T_map_odom_.translation().transpose());
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -264,10 +445,18 @@ int LoopCloser::verify(const KeyframeFeatures& match, const KeyframeFeatures& qu
 // 5. Pose graph
 // ------------------------------------------------------------------------------------------------
 
+MapEdge LoopCloser::odometryEdge(const Record& from, const Record& to) const {
+  const gtsam::Vector6 sigmas =
+      (gtsam::Vector6() << gtsam::Vector3::Constant(config_.odometry_sigma_rot),
+       gtsam::Vector3::Constant(config_.odometry_sigma_trans))
+          .finished();
+  return MapEdge{from.id, to.id, from.T_odom_body.between(to.T_odom_body), sigmas, false};
+}
+
 void LoopCloser::addOdometryNode(const Record& r) {
   gtsam::NonlinearFactorGraph graph;
   gtsam::Values values;
-  if (last_id_ < 0) {
+  if (last_id_ < 0 || records_.at(last_id_).session != r.session) {
     // The first keyframe anchors the map frame (= odometry frame at the start).
     graph.addPrior(K(r.id), r.T_odom_body, gtsam::noiseModel::Isotropic::Sigma(6, 1e-6));
     values.insert(K(r.id), r.T_odom_body);
@@ -279,6 +468,7 @@ void LoopCloser::addOdometryNode(const Record& r) {
          gtsam::Vector3::Constant(config_.odometry_sigma_trans))
             .finished());
     graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(K(last_id_), K(r.id), relative, noise);
+    edges_.push_back(odometryEdge(prev, r));
     // Initial guess: chain the relative motion onto the previous OPTIMIZED pose.
     gtsam::Pose3 prev_map;
     {
@@ -303,6 +493,7 @@ bool LoopCloser::addLoopConstraint(int match_id, int query_id, const gtsam::Pose
   graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(K(match_id), K(query_id), T_match_query,
                                                            noise);
   const gtsam::ISAM2Result result = isam_->update(graph, gtsam::Values());
+  edges_.push_back(MapEdge{match_id, query_id, T_match_query, noise->sigmas(), true});
   optimize(5);  // a loop can move many poses: let iSAM2 relinearize a few times
 
   // Consistency check: AFTER optimization, a correct loop agrees with the odometry and with the
@@ -312,6 +503,7 @@ bool LoopCloser::addLoopConstraint(int match_id, int query_id, const gtsam::Pose
   // large drift: their pre-optimization error is large, their post-optimization error is not.
   const double chi2 = 2.0 * graph.at(0)->error(isam_->calculateEstimate());
   if (chi2 <= config_.loop_max_chi2) return true;
+  edges_.pop_back();
   gtsam::FactorIndices remove;
   remove.push_back(result.newFactorsIndices.at(0));
   isam_->update(gtsam::NonlinearFactorGraph(), gtsam::Values(), remove);
@@ -328,7 +520,7 @@ void LoopCloser::optimize(int iterations) {
   for (const auto& [id, record] : records_) {
     if (estimate.exists(K(id))) optimized_[id] = estimate.at<gtsam::Pose3>(K(id));
   }
-  if (last_id_ >= 0) {
+  if (last_id_ >= 0 && optimized_.count(last_id_)) {
     T_map_odom_ = optimized_.at(last_id_) * records_.at(last_id_).T_odom_body.inverse();
   }
 }
@@ -338,27 +530,37 @@ void LoopCloser::optimize(int iterations) {
 // ------------------------------------------------------------------------------------------------
 
 void LoopCloser::process(KeyframeInput kf) {
-  Record record{kf.id, kf.t, kf.T_odom_body, describe(kf.left, kf.right)};
-  addOdometryNode(record);
-  records_.emplace(kf.id, record);
+  const int id = id_offset_ + kf.id;
+  Record record{id, session_, kf.t, kf.T_odom_body, describe(kf.left, kf.right)};
+  const bool first_of_session = last_id_ < 0 || records_.at(last_id_).session != session_;
+  if (inGraph()) {
+    addOdometryNode(record);
+  } else if (!first_of_session) {
+    pending_.push_back(odometryEdge(records_.at(last_id_), record));  // joins at relocalization
+  }
+  records_.emplace(id, record);
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    times_[kf.id] = kf.t;
+    times_[id] = kf.t;
   }
-  const int previous_id = last_id_;
-  last_id_ = kf.id;
+  const int previous_id = first_of_session ? -1 : last_id_;
+  last_id_ = id;
   optimize(0);
 
   if (!recognizer_ || record.features.descriptors.empty()) return;
-  recognizer_->add(kf.id, record.features.descriptors);
+  recognizer_->add(id, record.features.descriptors);
   if (previous_id < 0) return;
 
-  // 2. Propose: best non-recent keyframe, score normalized by the query's own neighbour.
+  // 2. Propose: best keyframe not in this session's recent past (before relocalization: only
+  // keyframes of the loaded map), score normalized by the query's own neighbour.
   const double recent_cut = kf.t - config_.exclude_recent_s;
-  const auto candidates =
-      recognizer_->query(record.features.descriptors, 1,
-                         [this, recent_cut](int id) { return records_.at(id).t > recent_cut; });
-  const double neighbour = recognizer_->score(kf.id, previous_id);
+  const bool relocalizing = !inGraph();
+  const auto candidates = recognizer_->query(
+      record.features.descriptors, 1, [this, recent_cut, relocalizing](int other) {
+        const Record& r = records_.at(other);
+        return r.session == session_ && (relocalizing || r.t > recent_cut);
+      });
+  const double neighbour = recognizer_->score(id, previous_id);
   if (candidates.empty() || neighbour < 0.01) {
     consistent_count_ = 0;
     return;
@@ -370,13 +572,19 @@ void LoopCloser::process(KeyframeInput kf) {
     last_candidate_ = -1;
     return;
   }
+  // Not yet in the map: relocalization instead of loop closure (geometric agreement of two
+  // matches replaces temporal consistency).
+  if (relocalizing) {
+    tryRelocalize(record, best.id, normalized);
+    return;
+  }
   // 3. Temporal consistency: the same place (± a few keyframes) for consecutive queries.
   consistent_count_ = (last_candidate_ >= 0 && std::abs(best.id - last_candidate_) <= 5)
                           ? consistent_count_ + 1
                           : 1;
   last_candidate_ = best.id;
   if (consistent_count_ < config_.temporal_consistency) return;
-  if (!loops_.empty() && kf.id - loops_.back().query_id < kMinKeyframesBetweenLoops) return;
+  if (!loops_.empty() && id - loops_.back().query_id < kMinKeyframesBetweenLoops) return;
 
   // 4. Verify geometrically.
   const Record& match = records_.at(best.id);
@@ -392,16 +600,16 @@ void LoopCloser::process(KeyframeInput kf) {
   const gtsam::Pose3 T_mb_qb = T_B_C * T_mc_qc * T_B_C.inverse();
 
   // 5. Pose graph.
-  if (!addLoopConstraint(best.id, kf.id, T_mb_qb)) {
+  if (!addLoopConstraint(best.id, id, T_mb_qb)) {
     consistent_count_ = 0;
     return;
   }
-  LoopEvent event{kf.id, best.id, kf.t, match.t, T_mb_qb, inliers, normalized};
+  LoopEvent event{id, best.id, kf.t, match.t, T_mb_qb, inliers, normalized};
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     loops_.push_back(event);
   }
-  KLOG_INFO("loop closed: keyframe " << kf.id << " (t=" << kf.t << ") ↔ " << best.id
+  KLOG_INFO("loop closed: keyframe " << id << " (t=" << kf.t << ") ↔ " << best.id
                                      << " (t=" << match.t << "), " << inliers << " inliers, score "
                                      << normalized << ", correction "
                                      << T_map_odom_.translation().norm() << " m");

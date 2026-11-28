@@ -5,6 +5,7 @@
 #include "kestrel/slam_system.hpp"
 
 #include <filesystem>
+#include <stdexcept>
 
 #include "kestrel/common/logging.hpp"
 
@@ -26,6 +27,27 @@ SlamSystem::SlamSystem(const Config& config) : config_(config), odometry_(config
       config.loop_closure,
       std::shared_ptr<const StereoRig>(&odometry_.rig(), [](const StereoRig*) {}),
       std::move(recognizer));
+  if (!config.mapping.map_path.empty()) loadMap(config.mapping.map_path);
+}
+
+void SlamSystem::loadMap(const std::string& path) {
+  if (!loop_closer_) throw std::runtime_error("loadMap: loop closure is disabled");
+  if (next_keyframe_id_ > 0) throw std::runtime_error("loadMap: call before the first frame");
+  loop_closer_->loadMap(loadKeyframeMap(path), config_.mapping.fix_loaded_map);
+  KLOG_INFO("map loaded from " << path);
+}
+
+void SlamSystem::saveMap(const std::string& path, const std::string& session_name) {
+  if (!loop_closer_) throw std::runtime_error("saveMap: loop closure is disabled");
+  finish();
+  KeyframeMap map = loop_closer_->exportMap(session_name);
+  map.vocabulary = std::filesystem::path(config_.loop_closure.vocabulary_path).filename().string();
+  map.width = config_.camera.width;
+  map.height = config_.camera.height;
+  saveKeyframeMap(map, path);
+  KLOG_INFO("map saved to " << path << ": " << map.keyframes.size() << " keyframes, "
+                            << map.edges.size() << " edges, " << map.sessions.size()
+                            << " session(s)");
 }
 
 std::optional<SlamSystem::Output> SlamSystem::addStereo(double t, const cv::Mat& left,
@@ -40,6 +62,7 @@ std::optional<SlamSystem::Output> SlamSystem::addStereo(double t, const cv::Mat&
   }
   out.T_map_odom = loop_closer_ ? loop_closer_->mapFromOdom() : gtsam::Pose3();
   out.T_map_body = out.T_map_odom * odo->state.pose();
+  out.localized = !loop_closer_ || loop_closer_->relocalized();
   return out;
 }
 

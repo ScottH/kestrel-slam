@@ -23,6 +23,8 @@
 //                       (kestrel/eval/dynamic_overlay.hpp), to test dynamic-object handling
 //   --oracle-mask       with --inject-dynamic: also pass the painted pixels as the external mask
 //                       (perfect segmentation: the upper bound for the ablation)
+//   --load-map FILE     start in a saved keyframe map (M6): relocalize, then map frame = its frame
+//   --save-map FILE     write the keyframe map at the end (e.g. map.yml.gz)
 //
 // Writes, in TUM format ("t x y z qx qy qz qw", world ← body):
 //   <output_dir>/estimate.tum      every processed frame (IMU-predicted between keyframes)
@@ -101,7 +103,7 @@ int main(int argc, char** argv) {
   std::size_t max_frames = 0, start_frame = 0;
   std::string video_path, mcap_path;
   bool foxglove_live = false, async_loops = false, inject_dynamic = false, oracle_mask = false;
-  std::string mask_dir;
+  std::string mask_dir, load_map, save_map;
   int port = 8765;
   double rate = 0.0;
   for (int i = 4; i < argc; ++i) {
@@ -120,6 +122,10 @@ int main(int argc, char** argv) {
       mcap_path = argv[++i];
     } else if (a == "--masks" && i + 1 < argc) {
       mask_dir = argv[++i];
+    } else if (a == "--load-map" && i + 1 < argc) {
+      load_map = argv[++i];
+    } else if (a == "--save-map" && i + 1 < argc) {
+      save_map = argv[++i];
     } else if (a == "--inject-dynamic") {
       inject_dynamic = true;
     } else if (a == "--oracle-mask") {
@@ -139,7 +145,6 @@ int main(int argc, char** argv) {
     const kestrel::EurocDataset dataset(argv[1]);
     const std::filesystem::path out_dir(argv[3]);
     std::filesystem::create_directories(out_dir);
-    std::ofstream(out_dir / "config.yaml") << kestrel::toYaml(config);
     std::ofstream est(out_dir / "estimate.tum"), kfs(out_dir / "keyframes.tum"),
         est_map(out_dir / "estimate_map.tum");
     const auto& ground_truth = dataset.groundTruth();
@@ -148,6 +153,8 @@ int main(int argc, char** argv) {
       for (const auto& g : ground_truth) writeTum(gt, g.t, g.T_world_body);
     }
 
+    if (!load_map.empty()) config.mapping.map_path = load_map;
+    std::ofstream(out_dir / "config.yaml") << kestrel::toYaml(config);
     kestrel::SlamSystem slam(config);
     kestrel::VisualInertialOdometry& vio = slam.odometry();
 
@@ -286,7 +293,8 @@ int main(int argc, char** argv) {
       if (!out->initialized) continue;
 
       writeTum(est, t, out->state.pose());
-      writeTum(est_map, t, slam_out->T_map_body);
+      // In a loaded map, the map frame exists only after relocalization.
+      if (slam_out->localized) writeTum(est_map, t, slam_out->T_map_body);
       if (out->is_keyframe) {
         writeTum(kfs, t, out->state.pose());
         ++keyframes;
@@ -314,7 +322,12 @@ int main(int argc, char** argv) {
     (void)T_est_gt;
     // Let loop closure finish, then write the final optimized keyframe trajectory.
     slam.finish();
+    if (!save_map.empty()) slam.saveMap(save_map, std::filesystem::path(argv[1]).filename().string());
     int loops = 0;
+    double relocalized_after = -1.0;
+    if (const auto* lc = slam.loopCloser(); lc && lc->hasMap() && lc->relocalizationTime() >= 0) {
+      relocalized_after = lc->relocalizationTime() - t_first;
+    }
     if (const auto* lc = slam.loopCloser()) {
       std::ofstream kfm(out_dir / "keyframes_map.tum");
       for (const auto& [id, kt, pose] : lc->keyframePoses()) writeTum(kfm, kt, pose);
@@ -352,7 +365,9 @@ int main(int argc, char** argv) {
         << ",\n  \"removed_factors\": " << removed_factors
         << ",\n  \"heat_blocked_fraction_mean\": " << (n ? blocked_sum / n : 0.0)
         << ",\n  \"masked_frames\": " << masked_frames
-        << ",\n  \"injected_frames\": " << overlay_frames << "\n}\n";
+        << ",\n  \"injected_frames\": " << overlay_frames
+        << ",\n  \"map_loaded\": " << (load_map.empty() ? "false" : "true")
+        << ",\n  \"relocalized_after_s\": " << relocalized_after << "\n}\n";
 #ifdef KESTREL_WITH_FOXGLOVE
     kestrel::setLogSink({});  // the visualizer is about to be destroyed
 #endif

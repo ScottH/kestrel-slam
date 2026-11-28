@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Tests for maps across sessions (M6): the map file round trip is bit-exact, and a second
+// session whose odometry frame is offset by an unknown rotation and translation relocalizes in
+// the first session's map, recovers that offset, and merges into one consistent map.
+// Images are synthetic stereo views of textured planes with exact geometry (synthetic_views.hpp).
+
+#include <gtest/gtest.h>
+#include <unistd.h>
+
+#include <filesystem>
+#include <fstream>
+#include <opencv2/features2d.hpp>
+
+#include "kestrel/config.hpp"
+#include "kestrel/loop/loop_closer.hpp"
+#include "kestrel/loop/place_recognizer.hpp"
+#include "kestrel/map/keyframe_map.hpp"
+#include "synthetic_views.hpp"
+
+namespace kestrel {
+namespace {
+
+namespace fs = std::filesystem;
+constexpr int kPlaces = 8;
+constexpr double kDepth = 3.0;
+
+class KeyframeMapTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    config_.loop_closure.synchronous = true;
+    rig_ = std::make_shared<StereoRig>(config_.camera);
+    w_ = config_.camera.width;
+    h_ = config_.camera.height;
+    for (int p = 0; p < kPlaces; ++p) textures_.push_back(synthetic::makeScene(w_, h_, 200 + p));
+    // A vocabulary from the places' own ORB descriptors (as train_vocabulary does on datasets).
+    auto orb = cv::ORB::create(config_.loop_closure.orb_features);
+    std::vector<cv::Mat> training;
+    for (const auto& t : textures_) {
+      std::vector<cv::KeyPoint> kp;
+      cv::Mat d;
+      orb->detectAndCompute(t, cv::noArray(), kp, d);
+      training.push_back(d);
+    }
+    vocabulary_ = (fs::temp_directory_path() / ("kestrel_map_voc_" + std::to_string(::getpid()) +
+                                                ".fbow"))
+                      .string();
+    trainFbowVocabulary(training, 8, 3, vocabulary_, 2);
+  }
+  void TearDown() override { fs::remove(vocabulary_); }
+
+  /// World pose of the camera that sees place p head-on (places side by side, 3 m apart).
+  static gtsam::Pose3 placeCamera(int p) { return gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(3.0 * p, 0, 0)); }
+
+  /// One keyframe looking at place p from `offset` (camera frame of the place's reference view).
+  KeyframeInput keyframe(int id, double t, int p, const gtsam::Pose3& offset,
+                         const gtsam::Pose3& T_odom_world, gtsam::Pose3* T_world_body) const {
+    const synthetic::StereoView v = synthetic::view(textures_[p], *rig_, offset, kDepth);
+    const gtsam::Pose3& T_B_C = rig_->bodyToRectifiedLeft();
+    *T_world_body = placeCamera(p) * offset * T_B_C.inverse();
+    return KeyframeInput{id, t, T_odom_world * *T_world_body, v.left, v.right};
+  }
+
+  Config config_;
+  std::shared_ptr<StereoRig> rig_;
+  int w_ = 0, h_ = 0;
+  std::vector<cv::Mat> textures_;
+  std::string vocabulary_;
+};
+
+TEST_F(KeyframeMapTest, SaveLoadIsBitExactAndSecondSessionRelocalizes) {
+  // --- Session A: two keyframes per place, perfect odometry (odom A = world).
+  LoopCloser a(config_.loop_closure, rig_, makeFbowPlaceRecognizer(vocabulary_));
+  int id = 0;
+  for (int p = 0; p < kPlaces; ++p) {
+    for (const double dx : {0.0, 0.05}) {
+      gtsam::Pose3 truth;
+      a.addKeyframe(keyframe(id, id * 0.5, p, gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(dx, 0, 0)),
+                             gtsam::Pose3(), &truth));
+      ++id;
+    }
+  }
+  const KeyframeMap map_a = a.exportMap("session A");
+  ASSERT_EQ(map_a.keyframes.size(), static_cast<std::size_t>(2 * kPlaces));
+  ASSERT_EQ(map_a.sessions.size(), 1u);
+  EXPECT_EQ(map_a.edges.size(), static_cast<std::size_t>(2 * kPlaces - 1));  // odometry chain
+
+  // --- Round trip through a file: bit-exact.
+  const std::string path =
+      (fs::temp_directory_path() / ("kestrel_map_" + std::to_string(::getpid()) + ".yml.gz"))
+          .string();
+  saveKeyframeMap(map_a, path);
+  const KeyframeMap loaded = loadKeyframeMap(path);
+  std::printf("[map] %zu keyframes, %zu edges, file %.1f kB\n", loaded.keyframes.size(),
+              loaded.edges.size(), fs::file_size(path) / 1e3);
+  EXPECT_TRUE(identical(map_a, loaded)) << "save → load must reproduce every bit";
+  fs::remove(path);
+
+  // --- Session B: same places, slightly different viewpoints, odometry in an unknown frame.
+  const gtsam::Pose3 T_oB_world(gtsam::Rot3::RzRyRx(0.05, -0.03, 1.2), gtsam::Point3(5.0, -3.0, 0.5));
+  LoopCloser b(config_.loop_closure, rig_, makeFbowPlaceRecognizer(vocabulary_));
+  b.loadMap(loaded, /*fixed=*/true);
+  EXPECT_FALSE(b.relocalized());
+  EXPECT_EQ(b.session(), 1);
+  std::vector<gtsam::Pose3> truth_b;
+  id = 0;
+  int relocalized_at = -1;
+  for (int p = 0; p < 3; ++p) {
+    for (int k = 0; k < 3; ++k) {
+      const gtsam::Pose3 offset(gtsam::Rot3::Ry(0.02 * k),
+                                gtsam::Point3(0.1 + 0.03 * k, 0.02, 0.1));
+      gtsam::Pose3 truth;
+      b.addKeyframe(keyframe(id, 100.0 + id * 0.5, p, offset, T_oB_world, &truth));
+      truth_b.push_back(truth);
+      if (relocalized_at < 0 && b.relocalized()) relocalized_at = id;
+      ++id;
+    }
+  }
+  ASSERT_TRUE(b.relocalized()) << "session B never relocalized";
+  std::printf("[reloc] relocalized at keyframe %d of session B\n", relocalized_at);
+  EXPECT_LE(relocalized_at, 3);
+
+  // The recovered map ← odom is the inverse of the unknown offset.
+  const gtsam::Pose3 err = b.mapFromOdom().between(T_oB_world.inverse());
+  const double t_err = err.translation().norm();
+  const double r_err = gtsam::Rot3::Logmap(err.rotation()).norm() * 180 / M_PI;
+  std::printf("[reloc] map ← odom error %.4f m, %.3f deg\n", t_err, r_err);
+  EXPECT_LT(t_err, 0.02);
+  EXPECT_LT(r_err, 0.5);
+
+  // Session B's keyframes in the map frame match the truth; the old map is untouched (fixed).
+  const auto poses = b.keyframePoses();
+  ASSERT_EQ(poses.size(), truth_b.size());
+  double worst = 0;
+  for (std::size_t i = 0; i < poses.size(); ++i) {
+    worst = std::max(worst, (std::get<2>(poses[i]).translation() - truth_b[i].translation()).norm());
+    EXPECT_EQ(std::get<0>(poses[i]), kSessionIdStride + static_cast<int>(i));
+  }
+  std::printf("[reloc] worst keyframe position error in the map frame %.4f m\n", worst);
+  EXPECT_LT(worst, 0.03);
+
+  const KeyframeMap merged = b.exportMap("session B");
+  EXPECT_EQ(merged.sessions.size(), 2u);
+  EXPECT_EQ(merged.keyframes.size(), map_a.keyframes.size() + truth_b.size());
+  int loop_edges = 0;
+  for (const auto& e : merged.edges) loop_edges += e.loop;
+  EXPECT_GE(loop_edges, 2) << "the two relocalization matches are kept as loop edges";
+  for (const auto& k : merged.keyframes) {
+    if (k.session == 0) {
+      const auto& before = map_a.keyframes[static_cast<std::size_t>(k.id)];
+      EXPECT_LT((k.T_map_body.translation() - before.T_map_body.translation()).norm(), 1e-3);
+    }
+  }
+}
+
+TEST(KeyframeMap, RejectsUnknownFilesAndVersions) {
+  const fs::path dir = fs::temp_directory_path();
+  const std::string missing = (dir / "kestrel_no_such_map.yml.gz").string();
+  EXPECT_THROW(loadKeyframeMap(missing), std::runtime_error);
+  KeyframeMap map;
+  map.version = kKeyframeMapVersion + 1;  // a future format
+  const std::string path = (dir / ("kestrel_future_" + std::to_string(::getpid()) + ".yml")).string();
+  saveKeyframeMap(map, path);
+  EXPECT_THROW(loadKeyframeMap(path), std::runtime_error);
+  std::ofstream(path) << "%YAML:1.0\nsomething: else\n";
+  EXPECT_THROW(loadKeyframeMap(path), std::runtime_error);
+  fs::remove(path);
+}
+
+}  // namespace
+}  // namespace kestrel

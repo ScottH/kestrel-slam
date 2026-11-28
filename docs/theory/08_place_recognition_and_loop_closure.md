@@ -176,20 +176,64 @@ and tracks in `odom`.
 
 ## 7. Sequences, relocalization and map merging
 
-A **sequence** is one continuous run of VIO. A new sequence starts when tracking fails and the
-estimator restarts ([Ch. 06](06_sliding_window_vio.md) §8), and when a session begins with a
-**loaded map**, which becomes a fixed reference sequence.
+A **sequence** is one continuous run of VIO with one world (odom) frame. Many systems start a
+new sequence whenever tracking fails. Kestrel's estimator instead restarts *in the same odom
+frame* from the IMU prediction ([Ch. 06](06_sliding_window_vio.md)), so within one run there is
+only one sequence. Any drift a failure leaves is an ordinary loop-closure problem. A new,
+unrelated frame appears when a **session** starts in a **saved map**.
 
-* **Same-sequence loop:** add the edge and optimize.
-* **Cross-sequence loop:** the two sequences have unrelated world frames. The loop edge gives the
-  4-DoF transform between them. Move the newer sequence rigidly into the older one's frame,
-  mark them merged, and optimize jointly. This mechanism provides **relocalization** in a saved
-  map and **recovery** after tracking loss (VINS-Fusion's map merging and ORB-SLAM3's Atlas
-  [Campos21] are the same idea).
-* **Before the first cross-sequence loop**, the live sequence has no known relation to the map.
+* **Same-session loop:** add the edge and optimize (§6).
+* **Cross-session loop:** the two sessions have unrelated frames. A verified match gives the
+  relative pose of two keyframes, and with it the whole transform between the frames:
+
+  $$
+  T_{\text{map}\leftarrow\text{odom}} \;=\; T_{\text{map}\leftarrow\text{match}}\;
+  T_{\text{match}\leftarrow\text{query}}\;T_{\text{odom}\leftarrow\text{query}}^{-1}.
+  $$
+
+  The new session is moved rigidly into the map's frame, and both are optimized jointly. This is
+  **relocalization**. VINS-Fusion's map merging and ORB-SLAM3's Atlas [Campos21] work the same
+  way.
+* **Before the first cross-session match**, the live session has no known relation to the map.
   Kestrel then publishes odometry only, and reports "not localized" instead of guessing.
 
----
+### 7.1 Relocalizing safely
+
+A false loop bends the map. A false relocalization is worse: the robot believes, with full
+confidence, that it is somewhere else. Kestrel therefore accepts a relocalization only when
+**two verified matches from different keyframes agree** on $T_{\text{map}\leftarrow\text{odom}}$
+(within 0.3 m and 3°, `loop_closure.reloc_agreement_*`). Each match has already passed the
+normalized BoW score and ≥ 80 PnP inliers. Two wrong matches agreeing on the same transform by
+chance is very unlikely, because a wrong match puts the robot somewhere random. Requiring that
+agreement replaces the temporal-consistency check of §4 during relocalization.
+
+### 7.2 Joining the map without re-linearizing from scratch
+
+Until relocalization, the session's keyframes are kept *outside* the pose graph, with their
+odometry edges on hold. When the two matches agree, all of them are inserted at once, already
+transformed by $T_{\text{map}\leftarrow\text{odom}}$, together with their odometry edges and the
+two loop edges. The alternative would be to anchor the session somewhere in the same graph and
+let a loop edge pull it over. iSAM2 cannot reset a variable's linearization point, so it would
+start from an arbitrarily wrong guess (any yaw, many metres off). Inserting at the right place
+avoids that.
+
+### 7.3 Fixed map or refined map
+
+A loaded map can be held **fixed** (every keyframe pinned by a tight prior, `mapping.fix_loaded_map`,
+the default) or allowed to move. Fixed means "localize in the reference map". This is what a
+robot operating for weeks against a surveyed map wants (roadmap M12), and it keeps one session's
+errors from deforming the reference. Not fixed means a later session's loops also refine the
+old map: multi-session mapping. The saved file keeps the pose-graph edges either way, so both
+modes are possible from the same map.
+
+### 7.4 What a map file holds
+
+`kestrel/map/keyframe_map.hpp`. Per keyframe: session, time, optimized pose, ORB descriptors,
+rectified keypoints and stereo 3D points (camera frame). Per edge: endpoints, relative pose,
+noise, and whether it is odometry or a loop. Also sessions, camera and vocabulary metadata, and
+a format version. The bag-of-words vectors are *not* stored. They are recomputed from the
+descriptors at load time, so a map never goes stale against its database. The format is OpenCV
+`FileStorage` (gzip YAML, arrays in base64), which round-trips bit-exactly.
 
 ## 8. Precision versus recall
 
@@ -228,7 +272,10 @@ Libraries: **FBoW** (vocabulary tree, BoW transform), **OpenCV** (ORB, matching,
 | Pose graph (iSAM2, 6-DoF), Gaussian loop edges, `T_map_odom` | `LoopCloser::addLoopConstraint()`, `optimize()` (M5) |
 | Odometry + loop closure with REP-105 frames (map → odom → body) | `kestrel/slam_system.hpp` (M5) |
 | Loop audit against ground truth | `tools/analyze_loops.py` |
-| Sequences, load/save, merging | **planned (M6)** |
+| Map file (keyframes, descriptors, 3D points, pose graph), versioned | `kestrel/map/keyframe_map.hpp` (M6) |
+| Load map (fixed or refinable), relocalization by two agreeing matches, joining the map | `LoopCloser::loadMap()`, `tryRelocalize()` (M6) |
+| Save/load in the system; `localized` flag; `run_vio --save-map / --load-map` | `kestrel/slam_system.hpp` (M6) |
+| Cross-session consistency report | `tools/relocalization_report.py` (M6) |
 | Parameters | `loop_closure:` section of the config |
 
 > **Lessons from M5 (measured on TUM-VI room2).**

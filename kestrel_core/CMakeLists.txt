@@ -56,6 +56,7 @@ add_library(kestrel_core
   src/dynamic_overlay.cpp
   src/feature_tracker.cpp
   src/imu.cpp
+  src/keyframe_map.cpp
   src/loop_closer.cpp
   src/odometry.cpp
   src/place_recognizer.cpp
@@ -128,6 +129,7 @@ if(KESTREL_BUILD_TESTS)
     test_feature_tracker
     test_gtsam_smoke
     test_imu
+    test_keyframe_map
     test_loop_closure
     test_stereo_rig
     test_vio_estimator

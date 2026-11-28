@@ -28,6 +28,15 @@
 //
 // Runs in its own thread (live) or inline (offline, deterministic), set by
 // `loop_closure.synchronous`. Odometry never waits for it.
+//
+// Maps across sessions (M6, kestrel/map/keyframe_map.hpp). exportMap() turns the keyframes and
+// pose graph into a KeyframeMap; loadMap() puts a saved one back before the first keyframe:
+// its keyframes enter the place-recognition database and the pose graph (optionally held
+// fixed). The new session then runs in its own odometry frame, OUTSIDE the graph, until it
+// RELOCALIZES: two verified matches against the map, from different keyframes, must agree on
+// map ← odom. Only then are the session's keyframes and odometry edges inserted, already
+// transformed into the map frame, and from then on everything works as in a single session.
+// Until then mapFromOdom() is meaningless and relocalized() is false.
 
 #pragma once
 
@@ -44,6 +53,7 @@
 
 #include "kestrel/config.hpp"
 #include "kestrel/loop/place_recognizer.hpp"
+#include "kestrel/map/keyframe_map.hpp"
 #include "kestrel/sensors/stereo_rig.hpp"
 
 namespace gtsam {
@@ -51,6 +61,10 @@ class ISAM2;
 }
 
 namespace kestrel {
+
+/// Keyframe ids in the pose graph and in maps are session × kSessionIdStride + odometry id, so
+/// sessions never collide. Without a loaded map the session is 0 and the ids are unchanged.
+constexpr int kSessionIdStride = 1000000;
 
 /// What the odometry hands over for each keyframe.
 struct KeyframeInput {
@@ -93,11 +107,28 @@ class LoopCloser {
   /// Blocks until all queued keyframes are processed.
   void waitUntilIdle();
 
-  /// Drift correction: map ← odometry. Identity until the first loop closure.
+  /// Drift correction: map ← odometry. Identity until the first loop closure (or, with a loaded
+  /// map, meaningless until relocalized()).
   gtsam::Pose3 mapFromOdom() const;
   std::vector<LoopEvent> loops() const;
-  /// Optimized keyframe poses in the map frame: (keyframe id, time, pose).
-  std::vector<std::tuple<int, double, gtsam::Pose3>> keyframePoses() const;
+  /// Optimized keyframe poses in the map frame: (keyframe id, time, pose). By default only the
+  /// current session's keyframes (those already in the graph).
+  std::vector<std::tuple<int, double, gtsam::Pose3>> keyframePoses(bool include_map = false) const;
+
+  // --- maps across sessions (M6) -------------------------------------------------------------
+
+  /// Loads a saved map. Call before the first keyframe. `fixed`: hold the map's poses (localize
+  /// in it) instead of letting the new session refine it.
+  void loadMap(const KeyframeMap& map, bool fixed);
+  /// The map as it stands (call when idle, e.g. after waitUntilIdle()). Includes the current
+  /// session if it is in the graph (always without a loaded map; after relocalization with one).
+  KeyframeMap exportMap(const std::string& session_name) const;
+  bool hasMap() const { return map_loaded_; }
+  /// True when map ← odom is valid: always without a loaded map, after relocalization with one.
+  bool relocalized() const;
+  /// Sensor time at which the session relocalized (negative if it has not).
+  double relocalizationTime() const;
+  int session() const { return session_; }
 
   // --- building blocks, public for tests and tools
   // ------------------------------------------------
@@ -118,6 +149,7 @@ class LoopCloser {
  private:
   struct Record {
     int id;
+    int session;
     double t;
     gtsam::Pose3 T_odom_body;
     KeyframeFeatures features;
@@ -125,6 +157,10 @@ class LoopCloser {
 
   void process(KeyframeInput keyframe);
   void addOdometryNode(const Record& record);
+  MapEdge odometryEdge(const Record& from, const Record& to) const;
+  /// Relocalization step for a verified candidate in the loaded map (see class comment).
+  void tryRelocalize(const Record& query, int match_id, double score);
+  bool inGraph() const { return !map_loaded_ || relocalized_; }
   void optimize(int iterations);
   void workerLoop();
 
@@ -138,6 +174,17 @@ class LoopCloser {
   int last_id_ = -1;
   int consistent_count_ = 0;
   int last_candidate_ = -1;
+  bool map_loaded_ = false;
+  int session_ = 0, id_offset_ = 0;
+  KeyframeMap loaded_;             ///< metadata (sessions) of the loaded map
+  std::vector<MapEdge> edges_;     ///< every edge in the pose graph (saved with the map)
+  std::vector<MapEdge> pending_;   ///< odometry edges of the session before relocalization
+  struct Hypothesis {
+    int query_id, match_id, inliers;
+    double score;
+    gtsam::Pose3 T_match_query, T_map_odom;
+  };
+  std::deque<Hypothesis> hypotheses_;
 
   // Results read by other threads, guarded by state_mutex_ (held only briefly, so the odometry
   // thread calling mapFromOdom() never waits for an optimization).
@@ -146,6 +193,8 @@ class LoopCloser {
   std::map<int, double> times_;            // keyframe id → time
   std::vector<LoopEvent> loops_;
   gtsam::Pose3 T_map_odom_;
+  bool relocalized_ = false;
+  double relocalization_t_ = -1.0;
 
   // Worker thread and its queue, guarded by queue_mutex_.
   std::mutex queue_mutex_;

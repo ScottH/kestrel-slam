@@ -12,13 +12,13 @@
 
 #include <algorithm>
 #include <cmath>
-#include <stdexcept>
 #include <limits>
 #include <opencv2/calib3d.hpp>
 #include <opencv2/core/eigen.hpp>
 #include <opencv2/features2d.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/video/tracking.hpp>
+#include <stdexcept>
 
 #include "kestrel/common/logging.hpp"
 
@@ -231,7 +231,12 @@ void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) 
     T_map_match = optimized_.at(match_id);
   }
   // Where this match says the session's odometry frame sits in the map.
-  const Hypothesis h{query.id, match_id, inliers, query.t, score, T_mb_qb,
+  const Hypothesis h{query.id,
+                     match_id,
+                     inliers,
+                     query.t,
+                     score,
+                     T_mb_qb,
                      T_map_match * T_mb_qb * query.T_odom_body.inverse()};
   // Forget hypotheses older than 10 s: the odometry between them would carry too much drift.
   while (!hypotheses_.empty() && h.t - hypotheses_.front().t > 10.0) hypotheses_.pop_front();
@@ -441,10 +446,10 @@ int LoopCloser::verify(const KeyframeFeatures& match, const KeyframeFeatures& qu
 // ------------------------------------------------------------------------------------------------
 
 MapEdge LoopCloser::odometryEdge(const Record& from, const Record& to) const {
-  const gtsam::Vector6 sigmas = (gtsam::Vector6() << gtsam::Vector3::Constant(
-                                     config_.odometry_sigma_rot),
-                                 gtsam::Vector3::Constant(config_.odometry_sigma_trans))
-                                    .finished();
+  const gtsam::Vector6 sigmas =
+      (gtsam::Vector6() << gtsam::Vector3::Constant(config_.odometry_sigma_rot),
+       gtsam::Vector3::Constant(config_.odometry_sigma_trans))
+          .finished();
   return MapEdge{from.id, to.id, from.T_odom_body.between(to.T_odom_body), sigmas, false};
 }
 

@@ -31,7 +31,9 @@ gtsam::Pose3 matToPose(const cv::Mat& m) {
 
 /// Scalars that must survive bit-exactly go through a 1×1 CV_64F Mat (base64 of the raw bytes);
 /// FileStorage's text formatting of plain doubles would round them.
-cv::Mat scalar(double v) { return cv::Mat(1, 1, CV_64F, cv::Scalar(v)); }
+cv::Mat scalar(double v) {
+  return cv::Mat(1, 1, CV_64F, cv::Scalar(v));
+}
 double scalarOf(const cv::FileNode& n) {
   cv::Mat m;
   n >> m;

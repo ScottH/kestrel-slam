@@ -176,9 +176,9 @@ class LoopCloser {
   int last_candidate_ = -1;
   bool map_loaded_ = false;
   int session_ = 0, id_offset_ = 0;
-  KeyframeMap loaded_;             ///< metadata (sessions) of the loaded map
-  std::vector<MapEdge> edges_;     ///< every edge in the pose graph (saved with the map)
-  std::vector<MapEdge> pending_;   ///< odometry edges of the session before relocalization
+  KeyframeMap loaded_;            ///< metadata (sessions) of the loaded map
+  std::vector<MapEdge> edges_;    ///< every edge in the pose graph (saved with the map)
+  std::vector<MapEdge> pending_;  ///< odometry edges of the session before relocalization
   struct Hypothesis {
     int query_id, match_id, inliers;
     double t, score;

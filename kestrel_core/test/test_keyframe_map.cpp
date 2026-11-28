@@ -42,15 +42,17 @@ class KeyframeMapTest : public ::testing::Test {
       orb->detectAndCompute(t, cv::noArray(), kp, d);
       training.push_back(d);
     }
-    vocabulary_ = (fs::temp_directory_path() / ("kestrel_map_voc_" + std::to_string(::getpid()) +
-                                                ".fbow"))
-                      .string();
+    vocabulary_ =
+        (fs::temp_directory_path() / ("kestrel_map_voc_" + std::to_string(::getpid()) + ".fbow"))
+            .string();
     trainFbowVocabulary(training, 8, 3, vocabulary_, 2);
   }
   void TearDown() override { fs::remove(vocabulary_); }
 
   /// World pose of the camera that sees place p head-on (places side by side, 3 m apart).
-  static gtsam::Pose3 placeCamera(int p) { return gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(3.0 * p, 0, 0)); }
+  static gtsam::Pose3 placeCamera(int p) {
+    return gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(3.0 * p, 0, 0));
+  }
 
   /// One keyframe looking at place p from `offset` (camera frame of the place's reference view).
   KeyframeInput keyframe(int id, double t, int p, const gtsam::Pose3& offset,
@@ -97,7 +99,8 @@ TEST_F(KeyframeMapTest, SaveLoadIsBitExactAndSecondSessionRelocalizes) {
   fs::remove(path);
 
   // --- Session B: same places, slightly different viewpoints, odometry in an unknown frame.
-  const gtsam::Pose3 T_oB_world(gtsam::Rot3::RzRyRx(0.05, -0.03, 1.2), gtsam::Point3(5.0, -3.0, 0.5));
+  const gtsam::Pose3 T_oB_world(gtsam::Rot3::RzRyRx(0.05, -0.03, 1.2),
+                                gtsam::Point3(5.0, -3.0, 0.5));
   LoopCloser b(config_.loop_closure, rig_, makeFbowPlaceRecognizer(vocabulary_));
   b.loadMap(loaded, /*fixed=*/true);
   EXPECT_FALSE(b.relocalized());
@@ -134,7 +137,8 @@ TEST_F(KeyframeMapTest, SaveLoadIsBitExactAndSecondSessionRelocalizes) {
   ASSERT_EQ(poses.size(), truth_b.size());
   double worst = 0;
   for (std::size_t i = 0; i < poses.size(); ++i) {
-    worst = std::max(worst, (std::get<2>(poses[i]).translation() - truth_b[i].translation()).norm());
+    worst =
+        std::max(worst, (std::get<2>(poses[i]).translation() - truth_b[i].translation()).norm());
     EXPECT_EQ(std::get<0>(poses[i]), kSessionIdStride + static_cast<int>(i));
   }
   std::printf("[reloc] worst keyframe position error in the map frame %.4f m\n", worst);
@@ -160,7 +164,8 @@ TEST(KeyframeMap, RejectsUnknownFilesAndVersions) {
   EXPECT_THROW(loadKeyframeMap(missing), std::runtime_error);
   KeyframeMap map;
   map.version = kKeyframeMapVersion + 1;  // a future format
-  const std::string path = (dir / ("kestrel_future_" + std::to_string(::getpid()) + ".yml")).string();
+  const std::string path =
+      (dir / ("kestrel_future_" + std::to_string(::getpid()) + ".yml")).string();
   saveKeyframeMap(map, path);
   EXPECT_THROW(loadKeyframeMap(path), std::runtime_error);
   std::ofstream(path) << "%YAML:1.0\nsomething: else\n";

@@ -37,7 +37,7 @@ inline cv::Mat makeScene(int w, int h, unsigned seed) {
 
 /// Renders what camera C sees, given the texture as seen by camera A (plane z = depth in A).
 inline cv::Mat render(const cv::Mat& texture_A, const StereoRig& rig, const gtsam::Pose3& T_A_C,
-               double depth) {
+                      double depth) {
   const auto& K = *rig.calibration();
   const cv::Matx33d Km(K.fx(), 0, K.px(), 0, K.fy(), K.py(), 0, 0, 1);
   const gtsam::Pose3 T_C_A = T_A_C.inverse();
@@ -60,7 +60,7 @@ struct StereoView {
 
 /// Left/right images of the plane for a rig whose left camera sits at T_A_L.
 inline StereoView view(const cv::Mat& texture, const StereoRig& rig, const gtsam::Pose3& T_A_L,
-                double depth) {
+                       double depth) {
   const gtsam::Pose3 T_L_R(gtsam::Rot3(), gtsam::Point3(rig.baseline(), 0, 0));
   return {render(texture, rig, T_A_L, depth), render(texture, rig, T_A_L * T_L_R, depth)};
 }

@@ -322,7 +322,8 @@ int main(int argc, char** argv) {
     (void)T_est_gt;
     // Let loop closure finish, then write the final optimized keyframe trajectory.
     slam.finish();
-    if (!save_map.empty()) slam.saveMap(save_map, std::filesystem::path(argv[1]).filename().string());
+    if (!save_map.empty())
+      slam.saveMap(save_map, std::filesystem::path(argv[1]).filename().string());
     int loops = 0;
     double relocalized_after = -1.0;
     if (const auto* lc = slam.loopCloser(); lc && lc->hasMap() && lc->relocalizationTime() >= 0) {

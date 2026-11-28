@@ -81,6 +81,41 @@ Metrics (`tools/evaluate.py`, evo):
   metric scale).
 * **RPE 1 m**: relative translation error over 1 m segments (drift per metre).
 
+## M6: multi-session maps and relocalization
+
+`tools/relocalization_report.py` at commit `abd68f4` (2026-11-28, same machine). For each pair, the
+first sequence is mapped (`run_vio --save-map`). The second starts in that map, held fixed
+(`--load-map`), and must relocalize before its map-frame pose counts. "from frame N" starts the
+query mid-sequence, already moving: a robot waking up somewhere in the map.
+
+| Map | Query | Relocalized after [s] | Cross-session RMSE [m] | max [m] | rot RMSE [°] | Query ATE own [m] | Loops | Map file [MB] |
+|---|---|---|---|---|---|---|---|---|
+| euroc_MH_01_easy | euroc_MH_02_easy | 1.1 | 0.034 | 0.073 | 0.61 | 0.033 | 178 | 90 |
+| euroc_MH_02_easy | euroc_MH_01_easy | 1.1 | 0.028 | 0.063 | 1.29 | 0.026 | 222 | 78 |
+| tumvi_room1 | tumvi_room2 | 1.1 | 0.026 | 0.079 | 0.65 | 0.022 | 211 | 56 |
+| tumvi_room1 | tumvi_room3 | 1.2 | 0.020 | 0.060 | 0.67 | 0.019 | 186 | 56 |
+| tumvi_room1 | tumvi_room4 | 1.1 | 0.023 | 0.060 | 0.62 | 0.023 | 142 | 56 |
+| tumvi_room1 | tumvi_room5 | 1.3 | 0.022 | 0.085 | 0.64 | 0.021 | 203 | 56 |
+| tumvi_room1 | tumvi_room6 | 1.2 | 0.021 | 0.053 | 0.79 | 0.018 | 162 | 56 |
+| euroc_MH_01_easy | euroc_MH_02_easy (from frame 1500) | 1.1 | 0.040 | 0.087 | 0.54 | 0.032 | 100 | 90 |
+| tumvi_room1 | tumvi_room3 (from frame 1200) | 2.2 | 0.025 | 0.077 | 1.14 | 0.022 | 112 | 56 |
+| tumvi_room1 | tumvi_room5 (from frame 1200) | 2.6 | 0.029 | 0.064 | 1.41 | 0.028 | 111 | 56 |
+
+* **Cross-session RMSE** is the honest test of a shared frame. The map session is aligned to its
+  ground truth once, and the query's map-frame keyframes go through the *same* transform, with no
+  re-alignment. EuRoC Machine Hall and the TUM-VI rooms each share one ground-truth frame, which
+  makes this possible.
+* **All 10 pairs relocalize within 1.1–2.6 s**, well inside the 5 s target. Joining the map costs
+  almost nothing: the cross-session error (2.0–4.0 cm) is within about 1 cm of each query's own
+  re-aligned ATE.
+* The first version accepted two agreeing matches 0.1 s apart. On room5 started mid-motion, with the
+  VIO still unconverged after a moving start, it relocalized **15° off (38 cm)**, and the fixed map
+  then rejected all 168 later correct loops. Requiring the two matches to be ≥ 1 s apart
+  (theory ch. 08 §7.1) fixed it (2.9 cm) and costs about 1 s of relocalization time.
+* Map files: 56–90 MB per sequence (≈ 50 kB per keyframe, all of them kept). Keyframe culling
+  comes with M7.
+* EuRoC MH_03–05 (roadmap M6 exit) are registered and run as soon as their data is present.
+
 ## M4: dynamic-object handling
 
 ### Clean data — new regression baseline

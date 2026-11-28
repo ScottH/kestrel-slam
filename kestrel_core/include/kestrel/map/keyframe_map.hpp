@@ -39,9 +39,9 @@ namespace kestrel {
 constexpr int kKeyframeMapVersion = 1;
 
 struct MapKeyframe {
-  int id = -1;       ///< unique within the map (see LoopCloser: session × kSessionIdStride + n)
-  int session = 0;   ///< which recording session created it
-  double t = 0.0;    ///< sensor time of that session
+  int id = -1;      ///< unique within the map (see LoopCloser: session × kSessionIdStride + n)
+  int session = 0;  ///< which recording session created it
+  double t = 0.0;   ///< sensor time of that session
   gtsam::Pose3 T_map_body;
   std::vector<cv::Point2f> keypoints;  ///< left keypoints, rectified pixels
   cv::Mat descriptors;                 ///< ORB, CV_8U, one row per keypoint
@@ -57,7 +57,7 @@ struct MapEdge {
 
 struct MapSession {
   int index = 0;
-  std::string name;   ///< e.g. the dataset or bag it was recorded from
+  std::string name;  ///< e.g. the dataset or bag it was recorded from
   double t_start = 0.0;
   int keyframes = 0;
 };

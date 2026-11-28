@@ -340,8 +340,9 @@ aliasing: repetitive corridors/aisles).
 **D12** (kidnapped robot: cover the lens mid-run).
 
 **Exit**
-- [ ] Relocalization succeeds within 5 s on MH_02–05 against an MH_01 map. MH_02: passed
-      (`docs/benchmarks.md`); MH_03–05 pending download
+- [ ] Relocalization succeeds within 5 s on MH_02–05 against an MH_01 map. MH_02: 1.1 s, 3.4 cm
+      cross-session (also from mid-sequence: 1.1 s, 4.0 cm); TUM-VI room1 map → rooms 2–6:
+      1.1–2.6 s, 2.0–2.9 cm. MH_03–05 pending download
 - [ ] D11: second session relocalizes and merges; consistency error < 5 cm at revisited markers
 - [ ] D12: recovers from the lens cover and re-merges without manual action
 

@@ -27,6 +27,11 @@
 //   /vio/factors           factor graph of the estimation window: keyframe nodes, IMU factors
 //                          (green), visual factors of the newest keyframe (cyan rays)
 //   /vio/factor_stats      factor counts by type (JSON, for plots)
+//   /map/voxels            dense occupancy (M8): occupied voxel centres, coloured by height
+//   /map/grid              2-D occupancy grid for Nav2 (free 0, occupied 1, unknown transparent)
+//   /map/changes           confirmed changes: appeared (green) / disappeared (red) voxels
+//   /map/points            sparse map points coloured by persistence (M7: 1 = surely there)
+//   /map/stats             JSON: voxels, scans, integration time, changes, rebuilds, map points
 //   /slam/graph            pose graph: keyframe nodes, odometry edges (grey), verified loop
 //                          closures (magenta lines between the two keyframes)
 //   /log                   estimator messages (initialization, resets, warnings)
@@ -50,6 +55,7 @@
 #include "kestrel/common/logging.hpp"
 #include "kestrel/estimator/vio_estimator.hpp"
 #include "kestrel/frontend/feature_tracker.hpp"
+#include "kestrel/mapping/voxel_map.hpp"
 #include "kestrel/sensors/stereo_rig.hpp"
 
 namespace kestrel {
@@ -98,6 +104,16 @@ class FoxgloveVisualizer {
   void logLoopClosure(double t, const gtsam::Pose3& T_map_odom,
                       const std::vector<gtsam::Pose3>& map_keyframe_path,
                       const std::vector<std::pair<gtsam::Point3, gtsam::Point3>>& loop_edges);
+
+  /// Dense map (M8): occupied voxels and the 2-D grid, in the map frame.
+  void logVoxelMap(double t, const std::vector<gtsam::Point3>& occupied, double voxel_size,
+                   const OccupancyGrid2D& grid);
+  /// Change events (shown for two minutes each).
+  void logChanges(double t, const std::vector<ChangeEvent>& events, double voxel_size);
+  /// Sparse map points with their persistence posterior (M7).
+  void logMapPoints(double t, const std::vector<std::pair<gtsam::Point3, float>>& points);
+  /// Map statistics as JSON (for Foxglove's Plot panel).
+  void logMapStats(double t, const std::string& json);
 
   /// Forwards a log message to the /log topic.
   void logMessage(double t, LogLevel level, const std::string& message);

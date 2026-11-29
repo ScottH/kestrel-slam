@@ -34,6 +34,8 @@ void SlamSystem::loadMap(const std::string& path) {
   if (!loop_closer_) throw std::runtime_error("loadMap: loop closure is disabled");
   if (next_keyframe_id_ > 0) throw std::runtime_error("loadMap: call before the first frame");
   loop_closer_->loadMap(loadKeyframeMap(path), config_.mapping.fix_loaded_map);
+  // The voxel map of the previous session(s), if saved: its changes are then detected too.
+  if (std::filesystem::exists(path + ".voxels.ot")) loop_closer_->loadVoxels(path + ".voxels.ot");
   KLOG_INFO("map loaded from " << path);
 }
 
@@ -45,6 +47,7 @@ void SlamSystem::saveMap(const std::string& path, const std::string& session_nam
   map.width = config_.camera.width;
   map.height = config_.camera.height;
   saveKeyframeMap(map, path);
+  if (loop_closer_->hasVoxels()) loop_closer_->saveVoxels(path + ".voxels.ot");
   KLOG_INFO("map saved to " << path << ": " << map.keyframes.size() << " keyframes, "
                             << map.edges.size() << " edges, " << map.sessions.size()
                             << " session(s)");
@@ -67,7 +70,9 @@ std::optional<SlamSystem::Output> SlamSystem::addStereo(double t, const cv::Mat&
 }
 
 void SlamSystem::finish() {
-  if (loop_closer_) loop_closer_->waitUntilIdle();
+  if (!loop_closer_) return;
+  loop_closer_->waitUntilIdle();
+  loop_closer_->finalizeVoxels();  // the voxel map at the final, loop-corrected poses
 }
 
 }  // namespace kestrel

@@ -11,6 +11,7 @@
 #include <gtsam/slam/PriorFactor.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <opencv2/calib3d.hpp>
@@ -43,6 +44,7 @@ LoopCloser::LoopCloser(const LoopClosureConfig& config, std::shared_ptr<const St
       rig_(std::move(rig)),
       observer_(std::make_unique<PersistenceObserver>(mapping, rig_)),
       recognizer_(std::move(recognizer)) {
+  if (mapping_.voxel_enable) voxels_ = std::make_unique<VoxelMap>(mapping_);
   gtsam::ISAM2Params params;
   params.relinearizeThreshold = 0.01;
   params.relinearizeSkip = 1;
@@ -612,7 +614,129 @@ void LoopCloser::process(KeyframeInput kf) {
   last_id_ = id;
   optimize(0);
   detectLoop(records_.at(id), previous_id);
-  updatePersistence(id, kf.left, kf.right);
+  // Persistence and the voxel map both need Q's dense disparity: compute it at most once.
+  cv::Mat disparity;
+  bool computed = false;
+  const std::function<cv::Mat()> lazy = [&]() {
+    if (!computed) {
+      disparity = observer_->disparity(kf.left, kf.right);
+      computed = true;
+    }
+    return disparity;
+  };
+  updatePersistence(id, kf.left, lazy);
+  updateVoxels(id, lazy);
+  refreshMapPoints(kf.t);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Dense voxel map (M8)
+// ------------------------------------------------------------------------------------------------
+
+void LoopCloser::updateVoxels(int id, const std::function<cv::Mat()>& disparity) {
+  if (!voxels_ || !inGraph()) return;  // in a loaded map: only once relocalized
+  const Record& q = records_.at(id);
+  if (q.t - last_voxel_t_ < mapping_.voxel_period_s) return;
+  last_voxel_t_ = q.t;
+  gtsam::Pose3 T_map_body;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    T_map_body = optimized_.at(id);
+  }
+  const cv::Mat d = disparity();
+  if (d.empty()) return;
+  const auto cloud = VoxelMap::cloudFromDisparity(d, *rig_, mapping_.voxel_depth_step);
+  {
+    std::lock_guard<std::mutex> lock(voxel_mutex_);
+    const auto events =
+        voxels_->integrate(q.t, T_map_body * rig_->bodyToRectifiedLeft(), cloud, id);
+    events_.insert(events_.end(), events.begin(), events.end());
+  }
+  maybeRebuildVoxels(q.t, false);
+}
+
+void LoopCloser::maybeRebuildVoxels(double t, bool force) {
+  if (!voxels_ || (!force && t - last_rebuild_check_t_ < 5.0)) return;
+  last_rebuild_check_t_ = t;
+  std::vector<std::pair<int, gtsam::Pose3>> poses;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    for (const auto& [id, pose] : optimized_)
+      poses.emplace_back(id, pose * rig_->bodyToRectifiedLeft());
+  }
+  std::lock_guard<std::mutex> lock(voxel_mutex_);
+  double dt = 0, dr = 0;
+  voxels_->poseChange(poses, &dt, &dr);
+  if (dt < mapping_.voxel_rebuild_translation_m &&
+      dr < mapping_.voxel_rebuild_rotation_deg * M_PI / 180.0) {
+    return;
+  }
+  // Loop corrections moved keyframes since they were integrated: walls would double. Re-integrate
+  // every scan at its corrected pose (theory ch. 10 §8).
+  const auto t0 = std::chrono::steady_clock::now();
+  voxels_->rebuild(poses);
+  ++rebuilds_;
+  KLOG_INFO("voxel map rebuilt ("
+            << voxels_->scans() << " scans, correction up to " << dt << " m) in "
+            << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()
+            << " s");
+}
+
+void LoopCloser::finalizeVoxels() {
+  maybeRebuildVoxels(0.0, true);
+}
+
+LoopCloser::VoxelSnapshot LoopCloser::voxelSnapshot() {
+  VoxelSnapshot s;
+  if (!voxels_) return s;
+  std::lock_guard<std::mutex> lock(voxel_mutex_);
+  s.occupied = voxels_->occupiedVoxels();
+  s.grid = voxels_->projectGrid();
+  s.events.swap(events_);
+  s.voxel_size = voxels_->resolution();
+  s.integration_ms = voxels_->lastIntegrationMs();
+  s.scans = voxels_->scans();
+  s.appeared = voxels_->appeared();
+  s.disappeared = voxels_->disappeared();
+  s.rebuilds = rebuilds_;
+  return s;
+}
+
+void LoopCloser::saveVoxels(const std::string& path) const {
+  if (!voxels_) return;
+  std::lock_guard<std::mutex> lock(voxel_mutex_);
+  voxels_->save(path);
+}
+
+void LoopCloser::loadVoxels(const std::string& path) {
+  if (!voxels_) return;
+  std::lock_guard<std::mutex> lock(voxel_mutex_);
+  voxels_->load(path);
+}
+
+void LoopCloser::refreshMapPoints(double t) {
+  if (t - last_points_t_ < 2.0) return;  // visualization only: every ~2 s is plenty
+  last_points_t_ = t;
+  std::vector<MapPoint> pts;
+  const gtsam::Pose3& T_B_C = rig_->bodyToRectifiedLeft();
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  for (const auto& [id, r] : records_) {
+    const auto pose = optimized_.find(id);
+    if (pose == optimized_.end() || r.stale) continue;
+    const gtsam::Pose3 T_map_cam = pose->second * T_B_C;
+    for (std::size_t j = 0; j < r.features.points.size(); j += 2) {  // every 2nd: plenty to see
+      const auto& p = r.features.points[j];
+      if (!hasDepth(p)) continue;
+      pts.push_back({T_map_cam.transformFrom(gtsam::Point3(p.x, p.y, p.z)),
+                     static_cast<float>(r.states.filters[j].posterior(t))});
+    }
+  }
+  map_points_.swap(pts);
+}
+
+std::vector<LoopCloser::MapPoint> LoopCloser::mapPoints() const {
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  return map_points_;
 }
 
 void LoopCloser::detectLoop(const Record& record, int previous_id) {
@@ -692,7 +816,8 @@ void LoopCloser::detectLoop(const Record& record, int previous_id) {
 // Lifelong mapping (M7): persistence of map points
 // ------------------------------------------------------------------------------------------------
 
-void LoopCloser::updatePersistence(int id, const cv::Mat& left, const cv::Mat& right) {
+void LoopCloser::updatePersistence(int id, const cv::Mat& left,
+                                   const std::function<cv::Mat()>& disparity_of) {
   if (!mapping_.persistence_enable || !inGraph()) return;
   Record& q = records_.at(id);
   // A pose error looks exactly like a changed world: only observe shortly after the pose was
@@ -728,7 +853,7 @@ void LoopCloser::updatePersistence(int id, const cv::Mat& left, const cv::Mat& r
   const std::size_t k = std::min<std::size_t>(near.size(), mapping_.persistence_neighbors);
   std::partial_sort(near.begin(), near.begin() + static_cast<long>(k), near.end(),
                     [](const auto& a, const auto& b) { return std::get<0>(a) < std::get<0>(b); });
-  const cv::Mat disparity = observer_->disparity(left, right);
+  const cv::Mat disparity = disparity_of();
 
   PersistenceStats stats;
   for (std::size_t i = 0; i < k; ++i) {

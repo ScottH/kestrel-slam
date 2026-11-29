@@ -56,6 +56,40 @@
         },
         "/slam/path": {
           "visible": true
+        },
+        "/map/voxels": {
+          "visible": false,
+          "pointSize": 6,
+          "pointShape": "square",
+          "colorMode": "rgba-fields",
+          "decayTime": 0
+        },
+        "/map/grid": {
+          "visible": false,
+          "colorMode": "gradient",
+          "colorField": "occupancy",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#e8f4ffcc",
+            "#202020ff"
+          ],
+          "frameLocked": true
+        },
+        "/map/changes": {
+          "visible": true
+        },
+        "/map/points": {
+          "visible": false,
+          "pointSize": 3,
+          "colorMode": "gradient",
+          "colorField": "persistence",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#ff3030ff",
+            "#30e060ff"
+          ]
         }
       },
       "layers": {
@@ -197,6 +231,120 @@
     },
     "RosOut!log": {
       "topicToRender": "/log"
+    },
+    "3D!map": {
+      "cameraState": {
+        "distance": 25,
+        "perspective": false,
+        "phi": 15,
+        "thetaOffset": 0,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.1,
+        "far": 5000
+      },
+      "followMode": "follow-none",
+      "followTf": "map",
+      "scene": {},
+      "transforms": {},
+      "topics": {
+        "/map/voxels": {
+          "visible": true,
+          "pointSize": 6,
+          "pointShape": "square",
+          "colorMode": "rgba-fields",
+          "decayTime": 0
+        },
+        "/map/grid": {
+          "visible": true,
+          "colorMode": "gradient",
+          "colorField": "occupancy",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#e8f4ffcc",
+            "#202020ff"
+          ],
+          "frameLocked": true
+        },
+        "/map/changes": {
+          "visible": true
+        },
+        "/map/points": {
+          "visible": false,
+          "pointSize": 3,
+          "colorMode": "gradient",
+          "colorField": "persistence",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#ff3030ff",
+            "#30e060ff"
+          ]
+        },
+        "/slam/path": {
+          "visible": true
+        },
+        "/slam/graph": {
+          "visible": false
+        },
+        "/vio/camera": {
+          "visible": true
+        }
+      },
+      "layers": {
+        "grid": {
+          "visible": false,
+          "layerId": "foxglove.Grid",
+          "frameId": "map",
+          "size": 20,
+          "divisions": 20
+        }
+      }
+    },
+    "Plot!map": {
+      "title": "Map (voxels, changes, persistence)",
+      "paths": [
+        {
+          "value": "/map/stats.occupied_voxels",
+          "enabled": true
+        },
+        {
+          "value": "/map/stats.appeared",
+          "enabled": true
+        },
+        {
+          "value": "/map/stats.disappeared",
+          "enabled": true
+        },
+        {
+          "value": "/map/stats.points_pruned",
+          "enabled": true
+        },
+        {
+          "value": "/map/stats.integration_ms",
+          "enabled": true
+        },
+        {
+          "value": "/map/stats.rebuilds",
+          "enabled": true
+        }
+      ]
     }
   },
   "globalVariables": {},
@@ -209,9 +357,14 @@
     "splitPercentage": 50,
     "first": {
       "direction": "column",
-      "splitPercentage": 70,
+      "splitPercentage": 55,
       "first": "3D!kestrel",
-      "second": "RosOut!log"
+      "second": {
+        "direction": "row",
+        "splitPercentage": 65,
+        "first": "3D!map",
+        "second": "RosOut!log"
+      }
     },
     "second": {
       "direction": "column",
@@ -231,7 +384,11 @@
             "first": "Plot!timing",
             "second": "Plot!error"
           },
-          "second": "Plot!bias",
+          "second": {
+            "direction": "column",
+            "first": "Plot!bias",
+            "second": "Plot!map"
+          },
           "splitPercentage": 66
         }
       }

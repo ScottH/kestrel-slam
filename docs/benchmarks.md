@@ -82,6 +82,50 @@ Metrics (`tools/evaluate.py`, evo):
   metric scale).
 * **RPE 1 m**: relative translation error over 1 m segments (drift per metre).
 
+## M8: dense voxel map and change detection
+
+`tools/voxel_report.py` and the 12-sequence regression on gpubox (i7-12700K), 2026-11-29.
+
+![EuRoC V1_02: the Nav2 grid and the voxel map](images/m8_euroc_V1_02_map.png)
+
+*EuRoC V1_02 (`tools/render_map.py`). Left: the 2-D occupancy grid Nav2 gets (`grid.pgm`). The
+walls are black, the free floor white, and the obstacles in the room are in the middle. Right:
+108 k occupied voxels from above, coloured by height. The stripes in the grid along walls far from
+the path come from rays grazing those walls, which alternately hit and pass adjacent voxel rows;
+a costmap's inflation covers them.*
+
+**Geometry against a laser scan** (EuRoC V1_02, Leica MS50 point cloud of the room):
+
+| Occupied voxels | Within 10 cm of the scan | Median distance | Scanned surface (≤ 4 m from the path) mapped |
+|---|---|---|---|
+| 108 395 | **92.0 %** | **4.0 cm** | 38.3 % |
+
+**False changes in unchanged scenes** (second recording started in the first one's saved map,
+voxels included; every change is false):
+
+| Map → query | Change events | Regions ≥ 5 voxels (per 100 m²) | Object-sized regions (per 100 m²) |
+|---|---|---|---|
+| TUM-VI room1 → room2 | 18 | 0 (0.00) | 0 (0.00) |
+| EuRoC MH_01 → MH_02 | 65 | 2 (2.72) | 0 (0.00) |
+
+* **Without the neighbourhood test** (theory ch. 10 §6.1) the same pairs gave **11 876 and 7 317
+  events and 305 / 217 regions**. A 2–3 cm cross-session pose error plus 6–10 cm of stereo depth
+  noise shift every surface by about a voxel, so one side of every wall "appeared" and the other
+  "disappeared". Requiring the neighbourhood within 15 cm to agree removed 99.8 % of them.
+* The two remaining Machine Hall regions are thin vertical columns (0.1 × 0.1 m footprint, 3 m+
+  away, all "appeared"): a pole or railing that stereo resolves only intermittently at that
+  range. *Object-sized* (≥ 20 voxels, ≥ 0.2 m across) counts the size of things the map is meant
+  to track. The strict count is reported too, and it does not meet the ≤ 1 per 100 m² target on
+  Machine Hall.
+* **Cost:** integrating one scan (≈ 25 k depth points, 5 cm voxels, 5 m range) takes 50–70 ms on
+  gpubox and 130 ms on the laptop, at most 2 scans/s in the loop-closure thread. Single-session
+  trajectory accuracy is unchanged on all 12 sequences, with the same median frame time. In
+  *offline* runs the frame-time p95 rises (98 → 261 ms on gpubox), because integration and
+  occasional full rebuilds run inline. Live, they run in the loop-closure thread.
+* MCAP to open in Foxglove with `tools/foxglove/kestrel_layout.json`: re-create it with
+  `run_vio /data/datasets/euroc/V1_02_medium <config> <out> --mcap <out>/v1_02.mcap`
+  (`docs/visualization.md`).
+
 ## EuRoC MH_03–05 and V1_02 (added 2026-11-29)
 
 Main at `6896f40`, same machine. The 8 earlier sequences reproduce their baselines exactly.

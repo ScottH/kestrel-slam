@@ -33,6 +33,10 @@
 //   <output_dir>/keyframes_map.tum final pose-graph keyframe poses (after all loop closures)
 //   <output_dir>/groundtruth.tum   the dataset's ground truth, if it has one
 //   <output_dir>/config.yaml       the exact configuration used
+//   <output_dir>/grid.pgm/.yaml    the 2-D occupancy grid in ROS map_server format (Nav2 loads it)
+//   <output_dir>/voxels.ot         the voxel map (OctoMap; open with octovis)
+//   <output_dir>/voxels.ply        occupied voxel centres (map frame), for evaluation/meshing tools
+//   <output_dir>/changes.txt       every confirmed change: t x y z appeared(1)/disappeared(0)
 // Score with:  tools/evaluate.py <output_dir>
 
 #include <algorithm>
@@ -48,6 +52,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/videoio.hpp>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -208,6 +213,8 @@ int main(int argc, char** argv) {
     // Ground truth lives in its own world frame; for display it is aligned to the estimate's
     // world frame with the first estimated pose (evaluation does a proper SE(3) fit instead).
     std::optional<gtsam::Pose3> T_est_gt;
+    double last_map_viz = -1e18;
+    std::vector<kestrel::ChangeEvent> all_changes;  // every snapshot drains the closer's events
     const auto wall_start = std::chrono::steady_clock::now();
     const double t_first = start_frame < images.size() ? images[start_frame].t : 0.0;
 
@@ -288,6 +295,27 @@ int main(int argc, char** argv) {
           }
           viz->logLoopClosure(t, slam_out->T_map_odom, path, edges);
         }
+        // Dense map, changes and map points: every ~2 s is plenty to watch it grow.
+        if (out->is_keyframe && slam.loopCloser() && t - last_map_viz >= 2.0) {
+          last_map_viz = t;
+          auto* lc = const_cast<kestrel::LoopCloser*>(slam.loopCloser());
+          const auto snap = lc->voxelSnapshot();
+          all_changes.insert(all_changes.end(), snap.events.begin(), snap.events.end());
+          viz->logVoxelMap(t, snap.occupied, snap.voxel_size, snap.grid);
+          viz->logChanges(t, snap.events, snap.voxel_size);
+          std::vector<std::pair<gtsam::Point3, float>> pts;
+          for (const auto& mp : lc->mapPoints()) pts.emplace_back(mp.p, mp.persistence);
+          viz->logMapPoints(t, pts);
+          int alive = 0, pruned = 0;
+          lc->pointCounts(&alive, &pruned);
+          std::ostringstream js;
+          js << "{\"occupied_voxels\":" << snap.occupied.size() << ",\"scans\":" << snap.scans
+             << ",\"integration_ms\":" << snap.integration_ms << ",\"appeared\":" << snap.appeared
+             << ",\"disappeared\":" << snap.disappeared << ",\"rebuilds\":" << snap.rebuilds
+             << ",\"map_points\":" << pts.size() << ",\"points_alive\":" << alive
+             << ",\"points_pruned\":" << pruned << "}";
+          viz->logMapStats(t, js.str());
+        }
       }
 #endif
       if (!out->initialized) continue;
@@ -326,6 +354,29 @@ int main(int argc, char** argv) {
       slam.saveMap(save_map, std::filesystem::path(argv[1]).filename().string());
     int loops = 0;
     double relocalized_after = -1.0;
+    // The dense map at the final poses: grid for Nav2, voxels for inspection.
+    kestrel::LoopCloser::VoxelSnapshot voxels;
+    if (auto* lc = const_cast<kestrel::LoopCloser*>(slam.loopCloser()); lc && lc->hasVoxels()) {
+      voxels = lc->voxelSnapshot();
+      all_changes.insert(all_changes.end(), voxels.events.begin(), voxels.events.end());
+      kestrel::saveMapServerGrid(voxels.grid, (out_dir / "grid").string());
+      lc->saveVoxels((out_dir / "voxels.ot").string());
+      std::ofstream ply(out_dir / "voxels.ply");
+      ply << "ply\nformat ascii 1.0\nelement vertex " << voxels.occupied.size()
+          << "\nproperty float x\nproperty float y\nproperty float z\nend_header\n";
+      for (const auto& v : voxels.occupied) ply << v.x() << ' ' << v.y() << ' ' << v.z() << '\n';
+      std::ofstream ch(out_dir / "changes.txt");
+      ch << "# t x y z appeared\n" << std::fixed;
+      for (const auto& e : all_changes) {
+        ch << std::setprecision(6) << e.t << ' ' << std::setprecision(3) << e.center.x() << ' '
+           << e.center.y() << ' ' << e.center.z() << ' ' << (e.appeared ? 1 : 0) << '\n';
+      }
+#ifdef KESTREL_WITH_FOXGLOVE
+      if (viz && end > start_frame) {
+        viz->logVoxelMap(images[end - 1].t, voxels.occupied, voxels.voxel_size, voxels.grid);
+      }
+#endif
+    }
     kestrel::PersistenceStats ps;
     int points_alive = 0, points_pruned = 0;
     if (const auto* lc = slam.loopCloser()) {
@@ -375,6 +426,12 @@ int main(int argc, char** argv) {
         << ",\n  \"injected_frames\": " << overlay_frames
         << ",\n  \"map_loaded\": " << (load_map.empty() ? "false" : "true")
         << ",\n  \"relocalized_after_s\": " << relocalized_after
+        << ",\n  \"voxels\": {\"occupied\": " << voxels.occupied.size()
+        << ", \"scans\": " << voxels.scans << ", \"appeared\": " << voxels.appeared
+        << ", \"disappeared\": " << voxels.disappeared << ", \"rebuilds\": " << voxels.rebuilds
+        << ", \"grid_cells\": " << voxels.grid.cells.size()
+        << ", \"floor_z\": " << voxels.grid.floor_z
+        << ", \"last_integration_ms\": " << voxels.integration_ms << "}"
         << ",\n  \"persistence\": {\"keyframe_pairs\": " << ps.keyframes_checked
         << ", \"detected\": " << ps.detected << ", \"missed\": " << ps.missed
         << ", \"seen_through\": " << ps.seen_through << ", \"occluded\": " << ps.occluded

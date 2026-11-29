@@ -296,6 +296,20 @@ void visit(V& v, MappingConfig& c) {
   v.field("cull_angle_deg", c.cull_angle_deg);
   v.field("changed_fraction", c.changed_fraction);
   v.field("map_path", c.map_path);
+  v.field("voxel_enable", c.voxel_enable);
+  v.field("voxel_hit_probability", c.voxel_hit_probability);
+  v.field("voxel_miss_probability", c.voxel_miss_probability);
+  v.field("voxel_clamp_min", c.voxel_clamp_min);
+  v.field("voxel_clamp_max", c.voxel_clamp_max);
+  v.field("voxel_occupied_threshold", c.voxel_occupied_threshold);
+  v.field("voxel_free_threshold", c.voxel_free_threshold);
+  v.field("change_dwell_s", c.change_dwell_s);
+  v.field("change_neighborhood_m", c.change_neighborhood_m);
+  v.field("voxel_depth_step", c.voxel_depth_step);
+  v.field("voxel_period_s", c.voxel_period_s);
+  v.field("grid_floor_z", c.grid_floor_z);
+  v.field("voxel_rebuild_translation_m", c.voxel_rebuild_translation_m);
+  v.field("voxel_rebuild_rotation_deg", c.voxel_rebuild_rotation_deg);
   v.field("fix_loaded_map", c.fix_loaded_map);
 }
 

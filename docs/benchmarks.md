@@ -40,7 +40,8 @@ docker compose run --rm shell /ws/src/kestrel_slam/tools/regression_report.py
   gate merges. After an intentional change, accept the new numbers with `--update-baseline` and
   commit the baseline together with the change that caused it.
 * Options: `--sequences A B` (subset), `--skip-run` (re-score existing results), `--no-fail`,
-  `--starts 0 4 8` (see below).
+  `--starts 0 4 8` (see below), `--jobs N` (N runs at a time on many-core machines; results are
+  identical, timing columns then include the shared load).
 * **Single runs are a regression guard; decisions need averaged runs.** Odometry drift over a
   long sequence is chaotic: a harmless change can move one sequence's VIO ATE by ±50 %, while the
   mean over all sequences barely moves. The baseline (single run, start frame 0) catches gross
@@ -80,6 +81,50 @@ Metrics (`tools/evaluate.py`, evo):
 * **ATE RMSE**: absolute trajectory error after SE(3) Umeyama alignment (no scale: stereo knows
   metric scale).
 * **RPE 1 m**: relative translation error over 1 m segments (drift per metre).
+
+## EuRoC MH_03–05 and V1_02 (added 2026-11-29)
+
+Main at `6896f40`, same machine. The 8 earlier sequences reproduce their baselines exactly.
+
+**Single session** (new baseline rows in `tools/regression_baseline.json`):
+
+| Sequence | Path [m] | ATE VIO [m] | ATE SLAM online [m] | ATE SLAM final [m] | Loops | Wrong loops | Resets |
+|---|---|---|---|---|---|---|---|
+| euroc_MH_03_medium | 130.7 | 0.128 | 0.063 | 0.039 | 71 | 0 | 0 |
+| euroc_MH_04_difficult | 91.6 | 0.080 | 0.073 | 0.066 | 33 | 2 | 0 |
+| euroc_MH_05_difficult | 97.5 | 0.148 | 0.130 | 0.069 | 42 | 0 | 0 |
+| euroc_V1_02_medium | 75.9 | 0.037 | 0.037 | 0.026 | 28 | 0 | 0 |
+
+The "difficult" Machine Hall sequences (fast motion, dark sections) are the hardest data so far:
+SLAM error 6.6–6.9 cm, and **2 wrong loops on MH_04**. No resets.
+
+**Relocalization in an MH_01 map** (M6 exit check; `tools/relocalization_report.py`,
+`tools/map_coverage.py`):
+
+| Map → query | First mapped view [s] | Relocalized after [s] | After first view [s] | Cross-session RMSE [m] |
+|---|---|---|---|---|
+| MH_01 → MH_03 | 0.0 | 3.9 | **3.9** | 0.043 |
+| MH_01 → MH_04 | 26.0 | 34.0 | **8.0** | 0.105 |
+| MH_01 → MH_05 | 24.5 | 31.8 | **7.3** | 0.110 |
+
+MH_04 and MH_05 start at MH_01's start (8–9 cm away) but facing elsewhere. For the first
+25 s, no MH_01 keyframe sees what they see (*first mapped view*, from ground truth), so no
+relocalizer could succeed earlier. Measured from the first mapped view, MH_03 meets the 5 s
+target and the two difficult sequences take 7–8 s.
+
+**Lifelong chain MH_01 → MH_02 → … → MH_05** (`tools/lifelong_report.py`, each session starting in
+the previous one's map):
+
+| # | Sequence | Relocalized after [s] | Cross-session RMSE [m] | Map: keyframes (with features) | Map file [MB] | False prunes |
+|---|---|---|---|---|---|---|
+| 2 | MH_02 | 1.1 | 0.034 | 3545 (465) | 25.9 | 0.14 % |
+| 3 | MH_03 | 1.1 | 0.043 | 4941 (799) | 44.3 | 0.09 % |
+| 4 | MH_04 | **5.7** | 0.069 | 6139 (1073) | 58.9 | 0.29 % |
+| 5 | MH_05 | **5.7** | 0.073 | 7425 (1313) | 72.0 | 0.04 % |
+
+In the chain, MH_04 and MH_05 relocalize **in 5.7 s instead of 32–34 s**. The map built by MH_02 and
+MH_03 covers the views they start with. This is the point of multi-session mapping: every
+session makes the map more useful for the next.
 
 ## M7: lifelong mapping (persistence filter)
 

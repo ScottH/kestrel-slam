@@ -26,6 +26,7 @@ sequences:
   - {name: euroc_MH_03_medium, group: EuRoC, dataset: euroc/MH_03_medium, config: kestrel_core/config/euroc.yaml}
   - {name: euroc_MH_04_difficult, group: EuRoC, dataset: euroc/MH_04_difficult, config: kestrel_core/config/euroc.yaml}
   - {name: euroc_MH_05_difficult, group: EuRoC, dataset: euroc/MH_05_difficult, config: kestrel_core/config/euroc.yaml}
+  - {name: euroc_V1_02_medium, group: EuRoC, dataset: euroc/V1_02_medium, config: kestrel_core/config/euroc.yaml}
 
 # Regression tolerances (current vs. tools/regression_baseline.json).
 tolerances:

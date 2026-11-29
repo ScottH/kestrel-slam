@@ -30,6 +30,7 @@ import os
 import pathlib
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import yaml
@@ -38,6 +39,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import regression_report as rr  # noqa: E402  (also re-launches under the evo virtualenv)
 from evo.core import metrics, sync  # noqa: E402
 from evo.tools import file_interface  # noqa: E402
+from map_coverage import first_covered  # noqa: E402
 
 MAX_DIFF = 0.01
 
@@ -84,6 +86,7 @@ def consistency(query_dir, T_gt_map):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--pairs', nargs='*', help='MAP:QUERY registry names (default: all)')
+    parser.add_argument('--jobs', type=int, default=1, help='runs at a time')
     args = parser.parse_args()
 
     registry = yaml.safe_load((rr.REPO / 'tools' / 'benchmarks.yaml').read_text())
@@ -97,6 +100,20 @@ def main() -> int:
     def available(name):
         return (rr.DATA / 'datasets' / by_name[name]['dataset'] / 'mav0').is_dir()
 
+    # Runs in two parallel waves: every map first, then every query (each needs its map).
+    pairs = [p for p in pairs if available(p[0]) and available(p[1])]
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        list(pool.map(lambda m: run(by_name[m], root / 'maps' / m,
+                                    ['--save-map', str(root / 'maps' / m / 'map.yml.gz')]),
+                      sorted({p[0] for p in pairs})))
+
+        def query(p):
+            m, q, opts = p
+            tag = ('_from' + opts[1]) if opts[:1] == ['--start-frame'] else ''
+            run(by_name[q], root / f'{m}__{q}{tag}',
+                ['--load-map', str(root / 'maps' / m / 'map.yml.gz'), *opts])
+        list(pool.map(query, pairs))
+
     rows, maps = [], {}
     for map_name, query_name, query_options in pairs:
         if not available(map_name) or not available(query_name):
@@ -105,19 +122,17 @@ def main() -> int:
         map_dir = root / 'maps' / map_name
         map_file = map_dir / 'map.yml.gz'
         if map_name not in maps:
-            print(f'{map_name}: building the map ...', file=sys.stderr, flush=True)
-            run(by_name[map_name], map_dir, ['--save-map', str(map_file)])
             maps[map_name] = gt_from_map(map_dir) if map_file.exists() else None
         tag = ('_from' + query_options[1]) if query_options[:1] == ['--start-frame'] else ''
         query_dir = root / f'{map_name}__{query_name}{tag}'
-        print(f'{map_name} → {query_name}: relocalizing ...', file=sys.stderr, flush=True)
-        run(by_name[query_name], query_dir, ['--load-map', str(map_file), *query_options])
         stats_file = query_dir / 'run_stats.json'
         stats = json.loads(stats_file.read_text()) if stats_file.exists() else {}
         reloc = stats.get('relocalized_after_s', -1)
         row = {'map': map_name, 'query': query_name + (f' (from frame {query_options[1]})' if tag else ''),
                'relocalized_after_s': reloc,
                'map_file_mb': map_file.stat().st_size / 1e6 if map_file.exists() else None}
+        if map_file.exists():
+            row['first_covered_s'] = first_covered(map_dir, query_dir)
         if reloc is not None and reloc >= 0 and maps[map_name] is not None:
             row['consistency'] = consistency(query_dir, maps[map_name])
             own = rr.evaluate(query_dir, 'keyframes_map.tum')
@@ -134,17 +149,24 @@ def main() -> int:
     lines = [f'# Kestrel relocalization report — {now:%Y-%m-%d %H:%M}', '',
              f'Commit `{commit}`. Map built from the first sequence (`run_vio --save-map`), '
              'held fixed; the second relocalizes in it (`--load-map`).', '',
-             '| Map | Query | Relocalized after [s] | Cross-session RMSE [m] | max [m] | '
-             'rot RMSE [°] | Query ATE own [m] | Loops | Map file [MB] |',
-             '|---|---|---|---|---|---|---|---|---|']
+             '| Map | Query | First mapped view [s] | Relocalized after [s] | after first view [s] | '
+             'Cross-session RMSE [m] | max [m] | rot RMSE [°] | Query ATE own [m] | Loops | '
+             'Map file [MB] |',
+             '|---|---|---|---|---|---|---|---|---|---|---|']
     for r in rows:
         c = r.get('consistency') or {}
         reloc = r['relocalized_after_s']
-        lines.append(f"| {r['map']} | {r['query']} | "
+        first = r.get('first_covered_s')
+        delay = reloc - first if first is not None and reloc is not None and reloc >= 0 else None
+        lines.append(f"| {r['map']} | {r['query']} | {f(first, '{:.1f}')} | "
                      f"{f(reloc, '{:.1f}') if reloc is not None and reloc >= 0 else '**never**'} | "
+                     f"{f(delay, '{:.1f}')} | "
                      f"{f(c.get('rmse_m'))} | {f(c.get('max_m'))} | {f(c.get('rot_rmse_deg'), '{:.2f}')} | "
                      f"{f(r.get('ate_own_m'))} | {r.get('loops')} | {f(r.get('map_file_mb'), '{:.0f}')} |")
-    lines += ['', '*Cross-session RMSE*: the query\'s keyframes in the map frame vs. its ground truth '
+    lines += ['', '*First mapped view*: from ground truth, when the query first comes within 1.5 m '
+              'and 30° of a map keyframe (tools/map_coverage.py); relocalization cannot happen '
+              'earlier. *after first view*: the relocalizer delay itself.',
+              '', '*Cross-session RMSE*: the query\'s keyframes in the map frame vs. its ground truth '
               'through the MAP session\'s ground-truth alignment (no re-alignment): the error of '
               'putting both sessions in one frame. *Query ATE own*: the usual re-aligned ATE.']
     text = '\n'.join(lines) + '\n'

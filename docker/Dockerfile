@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean && apt-get update && apt-get install -y --no-install-recommends \
       build-essential cmake ninja-build ccache git curl ca-certificates unzip \
-      libeigen3-dev libopencv-dev libyaml-cpp-dev libgtest-dev \
+      libeigen3-dev libopencv-dev libyaml-cpp-dev libgtest-dev liboctomap-dev \
       python3-colcon-common-extensions python3-pip python3-numpy python3-yaml \
       ros-${ROS_DISTRO}-cv-bridge \
       ros-${ROS_DISTRO}-image-transport \

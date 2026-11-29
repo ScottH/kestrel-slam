@@ -16,6 +16,7 @@
   <depend>libopencv-dev</depend>
   <depend>gtsam</depend>
   <depend>yaml-cpp</depend>
+  <depend>liboctomap-dev</depend>
 
   <test_depend>gtest</test_depend>
 

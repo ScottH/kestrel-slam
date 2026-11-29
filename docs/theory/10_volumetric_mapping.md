@@ -92,8 +92,19 @@ refinements matter:
   and does not insert the endpoint.
 
 The cost per keyframe is roughly (number of rays) × (voxels per ray). With a 4× subsampled 848×480
-depth image (~25 k rays) and up to 100 voxels per ray, that is a few million cheap operations, so
-it runs comfortably at keyframe rate.
+depth image (~25 k rays) and up to 100 voxels per ray, that is a few million voxel visits.
+
+Two more refinements came out of Kestrel's tests (M8):
+
+* **One ray per endpoint voxel** ("discrete" update). Far away, many pixels end in the same voxel.
+  Merging endpoints first and casting one ray per voxel cut a realistic 25 k-point scan from
+  510 ms (random points, the worst case) to 131 ms on a laptop CPU, and 51 ms on a desktop.
+  That is still more than the 15 ms once hoped for; at 2 scans/s in the loop-closure thread it is
+  affordable, and §10 lists the levers.
+* **Stop clearing short of the surface.** A ray that grazes the floor far away passes through
+  floor voxels right next to where it ends and "confirms" them free. Seen head-on in the next
+  session, they "appear": a false change. Kestrel's rays clear free space only up to two voxels
+  before their endpoint. In the synthetic test this removed every false change.
 
 ---
 
@@ -140,6 +151,26 @@ re-evaluated.
 
 ---
 
+### 6.1 The neighbourhood test (found on real data)
+
+On real stereo data, hysteresis and dwell alone left thousands of false changes between two
+recordings of the same room. Depth noise of 6–10 cm at 1–2 m, plus 2–3 cm of cross-session pose
+error, shift every surface by about a voxel, so the front of a wall "appears" and the back
+"disappears". The shift is *systematic*, so a dwell time cannot remove it. Kestrel therefore asks
+the neighbourhood (`change_neighborhood_m`, 15 cm):
+
+* **appeared** only if no *established* surface (occupied for more than 30 s) was within the
+  radius, so the other voxels of a newly appearing object do not hide each other;
+* **disappeared** only once no occupied voxel is left within the radius. A removed object empties
+  its neighbourhood within seconds; a jittering surface never does, and its pending event expires
+  after 30 s.
+
+This removed 99.8 % of the false changes on TUM-VI and EuRoC (`docs/benchmarks.md`). The cost:
+changes within 15 cm of a persistent surface are not reported, for example the lowest layer of a
+pallet standing on the floor. The object as a whole still is.
+
+---
+
 ## 7. A 2-D grid for Nav2
 
 Nav2 consumes `nav_msgs/OccupancyGrid`: a 2-D grid with values 0 (free), 100 (occupied) and −1
@@ -152,7 +183,11 @@ anything above the robot:
 * **unknown** otherwise.
 
 The floor itself must not count as an obstacle. That is why $z_{\min}$ sits a few centimetres
-above the floor height, which is known after gravity alignment.
+above the floor. With stereo depth, the floor is not a sheet but a *slab* about 15 cm thick (EuRoC
+V1). Kestrel takes the busiest low layer as the floor and climbs to the top of the slab (the
+highest consecutive layer with at least a quarter of the peak), and starts the band above that.
+Starting from the slab's centre put the floor's upper layers into the band, and the whole grid
+turned black.
 
 ---
 
@@ -190,13 +225,27 @@ meshing could be added later.
 
 ## 10. In Kestrel
 
-| Concept | Where (planned) |
-|---------|-----------------|
-| `VoxelMap`: hashing, DDA ray casting, clamped log-odds, per-scan dedup | `kestrel/mapping/voxel_map.hpp` — **planned (M8)** |
-| Hysteresis state machine and change events | `kestrel/mapping/voxel_map.hpp` — **planned (M8)** |
-| 2-D grid projection, rebuild after loop correction | **planned (M8)** |
-| ROS topics `/voxels`, `/changes`, `/map` | `kestrel_ros` — **planned (M9)** |
-| Parameters | `mapping:` section of the config (available now) |
+Library: **OctoMap** [Hornung13] (Ubuntu's `liboctomap-dev`) for log-odds, clamping, octree
+storage, ray keys and files. It uses an octree rather than the hashing of §5. Kestrel adds the
+policy.
+
+| Concept | Where |
+|---------|-------|
+| `VoxelMap` on OctoMap: discrete ray casting, short-of-surface clearing, clamped log-odds, range limit | `kestrel/mapping/voxel_map.hpp` |
+| Hysteresis + dwell state machine, appeared / disappeared events | `VoxelMap::integrate()` |
+| Depth from the stereo disparity (SGBM, shared with ch. 09), flying-pixel filter | `VoxelMap::cloudFromDisparity()`, `LoopCloser::updateVoxels()` |
+| 2-D grid with an estimated floor; ROS map_server files (`grid.pgm`/`.yaml`) | `VoxelMap::projectGrid()`, `saveMapServerGrid()` |
+| Rebuild after loop corrections (> 10 cm / 2°) | `VoxelMap::rebuild()`, `LoopCloser::maybeRebuildVoxels()` |
+| Voxel map saved with the keyframe map (`<map>.voxels.ot`), so changes are detected across sessions | `SlamSystem::saveMap()` / `loadMap()` |
+| Foxglove: `/map/voxels`, `/map/grid`, `/map/changes`, `/map/stats` and a top-down **Map** panel | `kestrel/viz/foxglove_visualizer.hpp`, `docs/visualization.md` |
+| Tests: appeared/disappeared only in the box, dwell, clamping, across sessions, grid, rebuild, depth, timing | `test/test_voxel_map.cpp` |
+| Real data: accuracy vs. a laser scan, false change regions | `tools/voxel_report.py` (`docs/benchmarks.md`) |
+| ROS topics | `kestrel_ros` — **planned (M9)** |
+| Parameters | `mapping.voxel_*`, `change_dwell_s`, `grid_*` |
+
+**Making it faster** (if 2 scans/s are not enough): coarser voxels (10 cm: roughly 4–8× faster), a
+sparser depth step (8: about 4×), shorter range, or a GPU or hashed-voxel library instead of the
+octree (e.g. nvblox, Bonxai). Those are M10 topics.
 
 ---
 

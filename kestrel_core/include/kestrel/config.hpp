@@ -22,6 +22,7 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -175,8 +176,26 @@ struct LoopClosureConfig {
 
 /// Lifelong map management and the dense voxel map.
 struct MappingConfig {
+  // Dense voxel map (M8, theory ch. 10). Probabilities are OctoMap's defaults [Hornung13].
+  bool voxel_enable = true;
   double voxel_size_m = 0.05;
   double max_integration_range_m = 5.0;
+  double voxel_hit_probability = 0.7;     ///< inverse sensor model, ray endpoint
+  double voxel_miss_probability = 0.4;    ///< ... voxels the ray passed through
+  double voxel_clamp_min = 0.12;          ///< clamping: no history is more certain than this ...
+  double voxel_clamp_max = 0.97;          ///< ... so removed objects flip to free in ~10 rays
+  double voxel_occupied_threshold = 0.8;  ///< confirmed occupied above (hysteresis)
+  double voxel_free_threshold = 0.25;     ///< confirmed free below
+  double change_dwell_s = 1.0;  ///< a new state must hold this long (and ≥ 3 scans) to count
+  /// A change needs its neighbourhood (this radius) to agree: a surface moved by less is noise.
+  double change_neighborhood_m = 0.15;
+  int voxel_depth_step = 4;     ///< use every n-th disparity pixel
+  double voxel_period_s = 0.5;  ///< integrate at most this often (keyframes are ~10 Hz)
+  /// Floor height in the map frame for the 2-D grid's height band; NaN: estimate it.
+  double grid_floor_z = std::numeric_limits<double>::quiet_NaN();
+  // Rebuild after loop corrections moved integrated keyframes this much (at most every 5 s).
+  double voxel_rebuild_translation_m = 0.1;
+  double voxel_rebuild_rotation_deg = 2.0;
   double grid_min_height_m = 0.05;  ///< height band projected into the 2D occupancy grid
   double grid_max_height_m = 1.8;
   double persistence_expected_lifetime_s = 7.0 * 24 * 3600;  ///< survival prior of map points

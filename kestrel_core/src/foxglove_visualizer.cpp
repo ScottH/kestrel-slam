@@ -120,6 +120,28 @@ fm::Point3 pt(const gtsam::Point3& p) {
   return fm::Point3{p.x(), p.y(), p.z()};
 }
 
+/// Turbo-like colour map for x in [0, 1] (blue → green → yellow → red): heights read at a glance.
+void heightColour(double x, uint8_t* rgb) {
+  x = std::clamp(x, 0.0, 1.0);
+  const double r = std::clamp(4.0 * x - 1.5, 0.0, 1.0) - std::clamp(4.0 * x - 3.5, 0.0, 0.5);
+  const double g = std::clamp(4.0 * x - 0.5, 0.0, 1.0) - std::clamp(4.0 * x - 2.5, 0.0, 1.0);
+  const double b = std::clamp(4.0 * x + 0.5, 0.0, 1.0) - std::clamp(4.0 * x - 1.5, 0.0, 1.0);
+  rgb[0] = static_cast<uint8_t>(255 * std::clamp(r, 0.0, 1.0));
+  rgb[1] = static_cast<uint8_t>(255 * std::clamp(g, 0.0, 1.0));
+  rgb[2] = static_cast<uint8_t>(255 * std::clamp(b, 0.0, 1.0));
+}
+
+constexpr const char* kMapStatsSchema = R"({
+  "type": "object",
+  "properties": {
+    "occupied_voxels": {"type": "integer"}, "scans": {"type": "integer"},
+    "integration_ms": {"type": "number"}, "appeared": {"type": "integer"},
+    "disappeared": {"type": "integer"}, "rebuilds": {"type": "integer"},
+    "map_points": {"type": "integer"}, "points_alive": {"type": "integer"},
+    "points_pruned": {"type": "integer"}
+  }
+})";
+
 }  // namespace
 
 struct FoxgloveVisualizer::Impl {
@@ -162,6 +184,16 @@ struct FoxgloveVisualizer::Impl {
                                    std::strlen(kFactorStatsSchema)};
     factor_stats.emplace(must(
         foxglove::RawChannel::create("/vio/factor_stats", "json", fschema, context), "channel"));
+    voxels.emplace(must(fm::PointCloudChannel::create("/map/voxels", context), "channel voxels"));
+    map_points.emplace(
+        must(fm::PointCloudChannel::create("/map/points", context), "channel map points"));
+    grid.emplace(must(fm::GridChannel::create("/map/grid", context), "channel grid"));
+    changes.emplace(must(fm::SceneUpdateChannel::create("/map/changes", context), "channel"));
+    const foxglove::Schema mschema{"kestrel.MapStats", "jsonschema",
+                                   reinterpret_cast<const std::byte*>(kMapStatsSchema),
+                                   std::strlen(kMapStatsSchema)};
+    map_stats.emplace(
+        must(foxglove::RawChannel::create("/map/stats", "json", mschema, context), "channel"));
     const foxglove::Schema schema{"kestrel.FrameStats", "jsonschema",
                                   reinterpret_cast<const std::byte*>(kStatsSchema),
                                   std::strlen(kStatsSchema)};
@@ -191,6 +223,11 @@ struct FoxgloveVisualizer::Impl {
   std::optional<fm::SceneUpdateChannel> loops;
   std::optional<fm::SceneUpdateChannel> factors;
   std::optional<foxglove::RawChannel> factor_stats;
+  std::optional<fm::PointCloudChannel> voxels, map_points;
+  std::optional<fm::GridChannel> grid;
+  std::optional<fm::SceneUpdateChannel> changes;
+  std::optional<foxglove::RawChannel> map_stats;
+  uint64_t change_counter = 0;
   std::optional<foxglove::RawChannel> stats;
   std::vector<fm::Pose> keyframe_path;
   bool sent_camera = false;
@@ -353,6 +390,111 @@ void FoxgloveVisualizer::logLandmarks(double t,
     std::memcpy(cloud.data.data() + i * 16, v, 16);
   }
   impl_->landmarks->log(cloud, toNs(t));
+}
+
+void FoxgloveVisualizer::logVoxelMap(double t, const std::vector<gtsam::Point3>& occupied,
+                                     double voxel_size, const OccupancyGrid2D& g) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  auto& I = *impl_;
+  const uint64_t ns = toNs(t);
+  using NT = fm::PackedElementField::NumericType;
+
+  // Occupied voxels as a point cloud: x, y, z (float32) + red, green, blue, alpha (uint8). Tens of
+  // thousands of cube primitives would be heavy; Foxglove draws the cloud with square points of
+  // the voxel size (see tools/foxglove/kestrel_layout.json).
+  fm::PointCloud cloud;
+  cloud.timestamp = stamp(t);
+  cloud.frame_id = "map";
+  cloud.point_stride = 16;
+  cloud.fields = {{"x", 0, NT::FLOAT32},   {"y", 4, NT::FLOAT32},    {"z", 8, NT::FLOAT32},
+                  {"red", 12, NT::UINT8},  {"green", 13, NT::UINT8}, {"blue", 14, NT::UINT8},
+                  {"alpha", 15, NT::UINT8}};
+  cloud.data.resize(occupied.size() * 16);
+  for (std::size_t i = 0; i < occupied.size(); ++i) {
+    const float xyz[3] = {static_cast<float>(occupied[i].x()), static_cast<float>(occupied[i].y()),
+                          static_cast<float>(occupied[i].z())};
+    std::memcpy(cloud.data.data() + i * 16, xyz, 12);
+    uint8_t rgba[4] = {0, 0, 0, 255};
+    heightColour((occupied[i].z() - g.floor_z) / 2.5, rgba);  // floor → 2.5 m above it
+    std::memcpy(cloud.data.data() + i * 16 + 12, rgba, 4);
+  }
+  (void)voxel_size;
+  I.voxels->log(cloud, ns);
+
+  // 2-D grid: one float per cell, 0 free / 1 occupied / NaN unknown (drawn transparent).
+  if (g.width > 0 && g.height > 0) {
+    fm::Grid grid;
+    grid.timestamp = stamp(t);
+    grid.frame_id = "map";
+    fm::Pose pose;
+    pose.position = fm::Vector3{g.origin_x, g.origin_y, g.floor_z + 0.02};
+    pose.orientation = fm::Quaternion{0, 0, 0, 1};
+    grid.pose = pose;
+    grid.column_count = static_cast<uint32_t>(g.width);
+    grid.cell_size = fm::Vector2{g.resolution, g.resolution};
+    grid.cell_stride = 4;
+    grid.row_stride = static_cast<uint32_t>(4 * g.width);
+    grid.fields = {{"occupancy", 0, NT::FLOAT32}};
+    grid.data.resize(g.cells.size() * 4);
+    for (std::size_t i = 0; i < g.cells.size(); ++i) {
+      const float v = g.cells[i] < 0 ? std::nanf("") : (g.cells[i] >= 50 ? 1.0f : 0.0f);
+      std::memcpy(grid.data.data() + i * 4, &v, 4);
+    }
+    I.grid->log(grid, ns);
+  }
+}
+
+void FoxgloveVisualizer::logChanges(double t, const std::vector<ChangeEvent>& events,
+                                    double voxel_size) {
+  if (events.empty()) return;
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  auto& I = *impl_;
+  fm::SceneUpdate update;
+  for (const auto& e : events) {
+    fm::SceneEntity entity;
+    entity.timestamp = stamp(e.t);
+    entity.frame_id = "map";
+    entity.id = "change_" + std::to_string(I.change_counter++);
+    entity.lifetime = fm::Duration{120, 0};  // visible for two minutes
+    fm::CubePrimitive cube;
+    fm::Pose pose;
+    pose.position = fm::Vector3{e.center.x(), e.center.y(), e.center.z()};
+    pose.orientation = fm::Quaternion{0, 0, 0, 1};
+    cube.pose = pose;
+    cube.size = fm::Vector3{voxel_size, voxel_size, voxel_size};
+    cube.color = e.appeared ? colour(0.1, 0.9, 0.2, 0.85) : colour(0.95, 0.15, 0.1, 0.85);
+    entity.cubes.push_back(cube);
+    entity.metadata.push_back({"change", e.appeared ? "appeared" : "disappeared"});
+    update.entities.push_back(std::move(entity));
+  }
+  I.changes->log(update, toNs(t));
+}
+
+void FoxgloveVisualizer::logMapPoints(double t,
+                                      const std::vector<std::pair<gtsam::Point3, float>>& points) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  using NT = fm::PackedElementField::NumericType;
+  fm::PointCloud cloud;
+  cloud.timestamp = stamp(t);
+  cloud.frame_id = "map";
+  cloud.point_stride = 16;  // x, y, z, persistence (float32): colour by "persistence" in Foxglove
+  cloud.fields = {{"x", 0, NT::FLOAT32},
+                  {"y", 4, NT::FLOAT32},
+                  {"z", 8, NT::FLOAT32},
+                  {"persistence", 12, NT::FLOAT32}};
+  cloud.data.resize(points.size() * 16);
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    const float v[4] = {static_cast<float>(points[i].first.x()),
+                        static_cast<float>(points[i].first.y()),
+                        static_cast<float>(points[i].first.z()), points[i].second};
+    std::memcpy(cloud.data.data() + i * 16, v, 16);
+  }
+  impl_->map_points->log(cloud, toNs(t));
+}
+
+void FoxgloveVisualizer::logMapStats(double t, const std::string& json) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->map_stats->log(reinterpret_cast<const std::byte*>(json.data()), json.size(), toNs(t));
 }
 
 void FoxgloveVisualizer::logGroundTruthPath(double t, const std::vector<gtsam::Pose3>& poses) {

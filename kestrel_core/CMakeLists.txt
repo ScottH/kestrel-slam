@@ -33,6 +33,7 @@ if(TARGET gtsam_unstable)
 endif()
 # FBoW (bag-of-words for loop closure) is built into the Docker image (docker/Dockerfile).
 find_path(FBOW_INCLUDE_DIR fbow/fbow.h REQUIRED)
+find_package(octomap REQUIRED)  # dense occupancy (M8): Ubuntu's liboctomap-dev
 find_library(FBOW_LIBRARY NAMES fbow REQUIRED)
 find_package(yaml-cpp REQUIRED)
 if(TARGET yaml-cpp::yaml-cpp)
@@ -64,6 +65,7 @@ add_library(kestrel_core
   src/place_recognizer.cpp
   src/slam_system.cpp
   src/stereo_rig.cpp
+  src/voxel_map.cpp
   src/vio_estimator.cpp
 )
 target_include_directories(kestrel_core PUBLIC
@@ -81,7 +83,8 @@ target_link_libraries(kestrel_core PUBLIC
   Threads::Threads
 )
 target_include_directories(kestrel_core SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
-target_include_directories(kestrel_core SYSTEM PRIVATE ${FBOW_INCLUDE_DIR})
+target_include_directories(kestrel_core SYSTEM PRIVATE ${FBOW_INCLUDE_DIR} ${OCTOMAP_INCLUDE_DIRS})
+target_link_libraries(kestrel_core PRIVATE ${OCTOMAP_LIBRARIES})
 # -Wno-error=maybe-uninitialized: GCC 13 reports false positives inside Eigen's SVD when it is
 # instantiated through GTSAM headers (a known GCC/Eigen issue). It stays a warning, just not fatal.
 target_compile_options(kestrel_core PRIVATE -Wall -Wextra -Wpedantic
@@ -137,6 +140,7 @@ if(KESTREL_BUILD_TESTS)
     test_persistence
     test_stereo_rig
     test_vio_estimator
+    test_voxel_map
   )
   foreach(test_name IN LISTS KESTREL_TESTS)
     add_executable(${test_name} test/${test_name}.cpp)

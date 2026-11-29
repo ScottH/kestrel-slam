@@ -28,8 +28,8 @@ this file tracks *what is done* and *what is next*.
 | M4 | Dynamic-object robustness | 🟡 built and verified on simulated + injected objects; D8/D9 recordings pending |
 | M5 | Loop closure (FBoW + PnP + iSAM2 pose graph) | ✅ merged (PR #7); precision follow-ups open |
 | M6 | Multi-session maps & relocalization | ✅ merged (PR #10); EuRoC MH_03–05 and D11/D12 pending |
-| M7 | Lifelong mapping (persistence filters) | 🟡 built; D13/D14 recordings pending |
-| M8 | Voxel map & change detection | ⬜ |
+| M7 | Lifelong mapping (persistence filters) | ✅ merged (PR #11); D13/D14 recordings pending |
+| M8 | Voxel map & change detection | 🟡 built; D13/D15 recordings and Nav2 load test pending |
 | M9 | ROS 2 node & Nav2 integration | ⬜ |
 | M10 | Benchmarking, tuning, Jetson performance | ⬜ |
 | M11 | Tutorial chapters per module | ⬜ (theory chapters done) |
@@ -393,23 +393,40 @@ aliasing: repetitive corridors/aisles).
 ## M8 — Voxel map & change detection
 
 **Build**
-- [ ] OctoMap (ROS-packaged) occupancy with clamped log-odds, fed with keyframe depth
-- [ ] Hysteresis state machine → appeared / disappeared events
-- [ ] 2D occupancy grid projection (height band) for Nav2
-- [ ] Rebuild from stored keyframe clouds after large loop corrections
-- [ ] Depth source selection: laser-on depth in interleave mode, passive otherwise
+- [x] OctoMap (Ubuntu `liboctomap-dev`) occupancy with clamped log-odds, fed with keyframe depth
+      (stereo SGBM, shared with M7), discrete ray casting, free space cleared up to 2 voxels short
+      of each surface
+- [x] Hysteresis + dwell state machine → appeared / disappeared events, with a neighbourhood test
+      (a surface moved by < 15 cm has not changed)
+- [x] 2D occupancy grid projection (height band above an estimated floor surface) for Nav2,
+      written in map_server format (`grid.pgm` / `.yaml`)
+- [x] Rebuild from stored keyframe clouds after large loop corrections (> 10 cm / 2°)
+- [x] Voxel map saved / loaded with the keyframe map → changes detected across sessions
+- [x] Foxglove: `/map/voxels`, `/map/grid`, `/map/changes`, `/map/points` (M7 persistence),
+      `/map/stats`, a top-down **Map** panel and a **Map** plot; `tools/render_map.py` pictures
+- [ ] Depth source selection: laser-on depth in interleave mode, passive otherwise (with the
+      Gemini node, M9)
+- [ ] Faster integration (M10): coarser voxels / depth step, or a GPU / hashed-voxel library
+- [ ] Grazing-angle stripes in the grid along distant walls
 
 **Verify**
-- [ ] Synthetic: inserted then removed box → appeared then disappeared events; grid matches voxels
-- [ ] OctoMap clamping lets a voxel flip back within N observations (configurable)
-- [ ] Integration ≤ 15 ms per keyframe on x86
+- [x] Synthetic: inserted then removed box → appeared then disappeared events (190 / 148, **0
+      elsewhere**); a passer-by gives none; grid matches voxels (`test_voxel_map`)
+- [x] OctoMap clamping lets a saturated voxel flip back within 6 free observations
+- [ ] Integration ≤ 15 ms per keyframe on x86: **50–70 ms** per 25 k-point scan (gpubox),
+      130 ms (laptop), at ≤ 2 scans/s in the loop-closure thread
+- [x] Real data: 92 % of voxels within 10 cm of EuRoC V1_02's laser scan (median 4 cm); false
+      change regions in static scenes 0 / 2.7 per 100 m² (object-sized: 0 / 0), down from
+      598 / 295 without the neighbourhood test
 
 **Data**: **D13**, **D15** (objects moved while the camera watches).
 
 **Exit**
 - [ ] D13: ≥ 80 % of documented changes are detected as change regions, with ≤ 1 false change
-      region per 100 m²
-- [ ] 2D grid accepted by Nav2 (map server / costmap) without errors
+      region per 100 m² (static part on benchmark data: TUM-VI 0, Machine Hall 2.7 strict / 0
+      object-sized)
+- [ ] 2D grid accepted by Nav2 (map server / costmap) without errors (map_server files written;
+      load test with the ROS node, M9)
 
 ---
 

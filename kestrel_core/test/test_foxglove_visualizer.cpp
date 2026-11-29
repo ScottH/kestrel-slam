@@ -68,6 +68,17 @@ TEST(FoxgloveVisualizer, WritesMcapAndServesWebSocket) {
     viz.logLoopClosure(100.5, gtsam::Pose3(), {gtsam::Pose3(), gtsam::Pose3()},
                        {{gtsam::Point3(0, 0, 0), gtsam::Point3(1, 1, 0)}});
     viz.logGroundTruthPath(100.0, {gtsam::Pose3(), gtsam::Pose3()});
+    // Dense map (M8) and map points (M7).
+    OccupancyGrid2D grid;
+    grid.width = 4;
+    grid.height = 3;
+    grid.cells = {-1, 0, 100, 0, 0, 0, 100, -1, -1, -1, 0, 0};
+    viz.logVoxelMap(100.6, {gtsam::Point3(1, 0, 0.5), gtsam::Point3(1, 0.05, 0.5)}, 0.05, grid);
+    viz.logChanges(
+        100.6, {{100.6, gtsam::Point3(1, 0, 0.5), true}, {100.6, gtsam::Point3(2, 0, 0.5), false}},
+        0.05);
+    viz.logMapPoints(100.6, {{gtsam::Point3(1, 2, 3), 0.9f}, {gtsam::Point3(1, 2, 4), 0.05f}});
+    viz.logMapStats(100.6, "{\"occupied_voxels\":2}");
     viz.logMessage(100.0, LogLevel::kInfo, "hello from the test");
   }  // destructor finishes the MCAP file
   ASSERT_TRUE(fs::exists(path));

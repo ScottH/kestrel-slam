@@ -44,6 +44,10 @@
 // verification; a keyframe whose points are mostly gone is "stale" and leaves place
 // recognition. On export, pruned points are dropped and keyframes that only repeat an unchanged
 // view are stored without features, so the map grows only where the world changed.
+//
+// Dense map (M8, theory ch. 10): the same keyframes, at their optimized poses, also feed a voxel
+// occupancy map (VoxelMap, from the stereo disparity computed once per keyframe), which reports
+// appeared/disappeared changes and is rebuilt when loop corrections move it noticeably.
 
 #pragma once
 
@@ -51,6 +55,7 @@
 
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -63,6 +68,7 @@
 #include "kestrel/loop/place_recognizer.hpp"
 #include "kestrel/map/keyframe_map.hpp"
 #include "kestrel/mapping/persistence_observer.hpp"
+#include "kestrel/mapping/voxel_map.hpp"
 #include "kestrel/sensors/stereo_rig.hpp"
 
 namespace gtsam {
@@ -139,6 +145,31 @@ class LoopCloser {
   /// Map points alive / pruned so far, over all keyframes in memory (for reports).
   void pointCounts(int* alive, int* pruned) const;
 
+  /// Map points for visualization (map frame, persistence posterior), refreshed every ~2 s.
+  struct MapPoint {
+    gtsam::Point3 p;
+    float persistence;
+  };
+  std::vector<MapPoint> mapPoints() const;
+
+  // --- dense voxel map (M8) ---------------------------------------------------------------------
+
+  struct VoxelSnapshot {
+    std::vector<gtsam::Point3> occupied;
+    OccupancyGrid2D grid;
+    std::vector<ChangeEvent> events;  ///< confirmed since the previous snapshot
+    double voxel_size = 0.05, integration_ms = 0.0;
+    std::size_t scans = 0;
+    int appeared = 0, disappeared = 0, rebuilds = 0;
+  };
+  bool hasVoxels() const { return voxels_ != nullptr; }
+  /// Current voxel map, grid and the change events since the last call (thread-safe).
+  VoxelSnapshot voxelSnapshot();
+  /// Final rebuild at the corrected poses (call when idle, e.g. at the end of a run).
+  void finalizeVoxels();
+  void saveVoxels(const std::string& path) const;
+  void loadVoxels(const std::string& path);  ///< before the first keyframe
+
   // --- building blocks, public for tests and tools
   // ------------------------------------------------
 
@@ -169,7 +200,12 @@ class LoopCloser {
 
   void process(KeyframeInput keyframe);
   void detectLoop(const Record& record, int previous_id);
-  void updatePersistence(int id, const cv::Mat& left, const cv::Mat& right);
+  /// `disparity()` computes Q's dense disparity on first use (shared with updateVoxels()).
+  void updatePersistence(int id, const cv::Mat& left, const std::function<cv::Mat()>& disparity);
+  void updateVoxels(int id, const std::function<cv::Mat()>& disparity);
+  /// Rebuilds the voxel map if loop corrections moved integrated keyframes enough.
+  void maybeRebuildVoxels(double t, bool force);
+  void refreshMapPoints(double t);
   void addOdometryNode(const Record& record);
   MapEdge odometryEdge(const Record& from, const Record& to) const;
   /// Relocalization step for a verified candidate in the loaded map (see class comment).
@@ -184,6 +220,12 @@ class LoopCloser {
   std::unique_ptr<PersistenceObserver> observer_;
   double last_verified_t_ = -1.0;      ///< time of the last accepted loop / relocalization
   double last_persistence_t_ = -1e18;  ///< time of the last persistence observation step
+  std::unique_ptr<VoxelMap> voxels_;
+  mutable std::mutex voxel_mutex_;  ///< guards voxels_, events_, rebuilds_
+  std::vector<ChangeEvent> events_;
+  int rebuilds_ = 0;
+  double last_voxel_t_ = -1e18, last_rebuild_check_t_ = -1e18, last_points_t_ = -1e18;
+  std::vector<MapPoint> map_points_;  ///< guarded by state_mutex_
   std::unique_ptr<PlaceRecognizer> recognizer_;
   std::unique_ptr<gtsam::ISAM2> isam_;
 

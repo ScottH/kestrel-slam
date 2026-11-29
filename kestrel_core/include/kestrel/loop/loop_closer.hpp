@@ -183,6 +183,7 @@ class LoopCloser {
   std::shared_ptr<const StereoRig> rig_;
   std::unique_ptr<PersistenceObserver> observer_;
   double last_verified_t_ = -1.0;  ///< time of the last accepted loop / relocalization
+  double last_persistence_t_ = -1e18;  ///< time of the last persistence observation step
   std::unique_ptr<PlaceRecognizer> recognizer_;
   std::unique_ptr<gtsam::ISAM2> isam_;
 

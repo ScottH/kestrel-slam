@@ -186,6 +186,7 @@ struct MappingConfig {
   // Observations for the persistence filter (theory ch. 09 §4, M7).
   bool persistence_enable = true;
   double persistence_min_interval_s = 2.0;  ///< ≤ 1 update per point per interval (independence)
+  double persistence_period_s = 0.5;  ///< run the observation step at most this often (cost)
   double persistence_max_unverified_s = 10.0;     ///< only update ≤ this long after a loop/reloc
   int persistence_neighbors = 8;                  ///< map keyframes checked per keyframe
   double persistence_max_distance_m = 3.0;        ///< ... within this distance

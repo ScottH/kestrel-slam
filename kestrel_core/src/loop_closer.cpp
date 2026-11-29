@@ -699,6 +699,10 @@ void LoopCloser::updatePersistence(int id, const cv::Mat& left, const cv::Mat& r
   // verified against the map (theory ch. 09 §8).
   if (last_verified_t_ < 0 || q.t - last_verified_t_ > mapping_.persistence_max_unverified_s)
     return;
+  // Each point accepts one update per persistence_min_interval_s anyway: observing at every
+  // keyframe (10 Hz) would compute disparity and descriptors for nothing.
+  if (q.t - last_persistence_t_ < mapping_.persistence_period_s) return;
+  last_persistence_t_ = q.t;
 
   const gtsam::Rot3 R_B_C = rig_->bodyToRectifiedLeft().rotation();
   const double max_angle = mapping_.persistence_max_angle_deg * M_PI / 180.0;

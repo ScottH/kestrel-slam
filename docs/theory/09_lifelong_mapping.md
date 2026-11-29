@@ -164,6 +164,31 @@ This turns depth into evidence. Without it, occlusion and disappearance look ide
 missing descriptor match, and the filter would either delete occluded features or keep vanished
 ones for too long.
 
+### 4.1 Three things the observation model needs (found by the M7 scenario test)
+
+**Guided detection, not re-detection.** "Detected" must not mean "the feature detector happened
+to fire near the predicted pixel again". ORB's detector repeatability under a 10–15 cm viewpoint
+change was only about 50 %, so unchanged surfaces were "missed" 57 % of the time. That is far
+above any reasonable $P_M$, and static points were pruned within a few sessions. Kestrel instead
+computes the ORB descriptor *at the predicted position*, with the stored keypoint's orientation
+(corrected by the camera's roll change) and pyramid level (corrected by the change in distance).
+It compares that descriptor with the stored one. Measured miss rate on unchanged surfaces: **≈ 1 %**.
+This is the same idea as ORB-SLAM's search-by-projection: use the geometry you know.
+
+**Each observation type has its own likelihood.** "Seen through", where depth says the surface is
+farther than the point, happens to a present point only on a gross stereo error. So its
+$P(\text{missed}\mid\text{present})$ is 0.05 (`persistence_miss_probability_seen_through`),
+not the 0.2 of a descriptor mismatch. Without depth, a miss may simply be an occluder, so
+$P_M = 0.4$. The recursion of §3.1 allows a different likelihood per observation, so this costs
+nothing. A removed object is then pruned after **two** revisits, at the posterior values the
+equations predict.
+
+**Dense depth.** Points over disparity holes only get descriptor-only, weak evidence. OpenCV's
+block matcher left about 35 % holes on textured planes, and semi-global matching (`StereoSGBM`,
+3-way) leaves almost none, at ≈ 50–80 ms per revisiting keyframe (loop-closure thread). What
+remains is the left image band that the right camera cannot match at short range. A depth
+camera's own depth stream (the Gemini 335Lg has one) would close that gap.
+
 ---
 
 ## 5. What the map does with the posteriors
@@ -175,7 +200,14 @@ ones for too long.
   in the pose graph for consistency, but it will no longer cause false or failed relocalizations
   against a scene that no longer exists.
 * **New structure:** live keyframes over a changed area are added to the map as usual, so the map
-  *grows into* the new configuration. The next session localizes against the updated map.
+  *grows into* the new configuration. The next session localizes against the updated map. Kestrel
+  marks a keyframe **changed** when many of the map points it checked were missed. Such keyframes
+  are never culled, and the mark is saved with the map. (The first version forgot it on reload, and
+  the next session culled the very keyframes that had re-mapped the changed area.)
+* **Bounded size (culling):** when the map is saved, a keyframe that repeats the view of an older,
+  kept keyframe (within 0.3 m and 15°) over an unchanged area keeps only its pose. Its features
+  add nothing. A robot driving the same route every day then adds features only where something
+  changed.
 * **Persistence across sessions:** the three filter numbers per point are saved with the map
   (M6), so evidence accumulates over days.
 
@@ -207,13 +239,22 @@ natural future extensions.
 
 ## 7. In Kestrel
 
-| Concept | Where (planned) |
-|---------|-----------------|
-| `PersistenceFilter` (log-space recursion, exponential prior) | `kestrel/mapping/persistence_filter.hpp` — **planned (M7)** |
-| Visibility test, depth-based occlusion vs. disappearance | `kestrel/loop/map_manager.cpp` — **planned (M7)** |
-| Pruning, stale keyframes, serialization of filter state | **planned (M6/M7)** |
-| Tests: recursion vs. closed form; synthetic "object removed" scenario | `test/test_persistence.cpp` — **planned (M7)** |
-| Parameters | `mapping.persistence_*` in the config (available now) |
+| Concept | Where |
+|---------|-------|
+| `PersistenceFilter` (log-space recursion, exponential prior, per-observation likelihoods) | `kestrel/mapping/persistence_filter.hpp` |
+| Visibility, depth (SGBM) occluded / seen-through / surface, guided ORB detection | `kestrel/mapping/persistence_observer.hpp` |
+| When to observe (≤ 10 s after a verified loop/relocalization), pruning, stale keyframes, culling, `changed` | `LoopCloser::updatePersistence()`, `exportMap()` |
+| Filter state, stale/changed flags, keypoint orientation/octave in the map file (v2) | `kestrel/map/keyframe_map.hpp` |
+| Tests: recursion vs. closed form (1e-14), §3.3 tables; multi-day scenario (removed objects, occlusion, culling) | `test/test_persistence.cpp`, `test/test_lifelong.cpp` |
+| Session chains on real data: false-prune rate, map size, relocalization | `tools/lifelong_report.py` (`docs/benchmarks.md`) |
+| Parameters | `mapping.persistence_*`, `stale_keyframe_fraction`, `cull_*`, `changed_fraction` |
+
+**Measured** in the synthetic multi-day scenario (`test_lifelong`):
+* 89 % of a removed object's points are gone after 3 revisits, with most pruned at the second.
+  The rest lie where stereo has no depth.
+* 99.75 % of static points survive.
+* A person standing in front: 1558 points recognized as occluded, none lost.
+* Unchanged places add no features to the map on later days.
 
 ---
 

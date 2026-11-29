@@ -281,6 +281,7 @@ void visit(V& v, MappingConfig& c) {
   v.field("persistence_prune_threshold", c.persistence_prune_threshold);
   v.field("persistence_enable", c.persistence_enable);
   v.field("persistence_min_interval_s", c.persistence_min_interval_s);
+  v.field("persistence_period_s", c.persistence_period_s);
   v.field("persistence_max_unverified_s", c.persistence_max_unverified_s);
   v.field("persistence_neighbors", c.persistence_neighbors);
   v.field("persistence_max_distance_m", c.persistence_max_distance_m);

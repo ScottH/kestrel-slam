@@ -191,21 +191,28 @@ void PersistenceObserver::observe(double t, const gtsam::Pose3& T_map_query,
       index.push_back(i);
     }
     const auto raw = rig_->unrectifyLeft(rect);
+    // The prediction is good to a pixel or two (pose and point errors), and a binary descriptor
+    // changes noticeably over that distance, so the best of the predicted position and four
+    // neighbours 2 px away is used.
+    static const cv::Point2f kOffsets[] = {{0, 0}, {2, 0}, {-2, 0}, {0, 2}, {0, -2}};
     std::vector<cv::KeyPoint> kps;
     for (std::size_t n = 0; n < raw.size(); ++n) {
       const Pending& pd = pending[index[n]];
-      cv::KeyPoint kp(raw[n], 31.0f * std::pow(1.2f, static_cast<float>(pd.octave)), pd.angle, 0.0f,
-                      pd.octave, static_cast<int>(index[n]));
-      kps.push_back(kp);
+      for (const auto& o : kOffsets) {
+        kps.emplace_back(raw[n] + o, 31.0f * std::pow(1.2f, static_cast<float>(pd.octave)),
+                         pd.angle, 0.0f, pd.octave, static_cast<int>(index[n]));
+      }
     }
     if (!kps.empty()) {
       cv::Mat desc;
       cv::ORB::create()->compute(query_left_raw, kps, desc);  // may drop keypoints at the border
+      std::vector<int> best(pending.size(), 256);
       for (int n = 0; n < static_cast<int>(kps.size()); ++n) {
         const std::size_t i = static_cast<std::size_t>(kps[n].class_id);
         const int dist = static_cast<int>(cv::norm(
             desc.row(n), mapkf->descriptors.row(static_cast<int>(pending[i].j)), cv::NORM_HAMMING));
-        match[i] = dist <= kMaxHamming ? 1 : 0;
+        best[i] = std::min(best[i], dist);
+        match[i] = best[i] <= kMaxHamming ? 1 : 0;
       }
     }
   }
@@ -219,7 +226,9 @@ void PersistenceObserver::observe(double t, const gtsam::Pose3& T_map_query,
       p_miss = pd.p_miss;
       if (guided) {
         if (match[i] < 0) continue;  // no descriptor (image border): no observation
-        detected = match[i] == 1;
+        // ... or Q's own detector found it nearby (cheap, and catches larger position errors).
+        detected = match[i] == 1 ||
+                   matchesNearby(pd.uv.x, pd.uv.y, mapkf->descriptors.row(static_cast<int>(pd.j)));
       } else {
         detected = matchesNearby(pd.uv.x, pd.uv.y, mapkf->descriptors.row(static_cast<int>(pd.j)));
       }

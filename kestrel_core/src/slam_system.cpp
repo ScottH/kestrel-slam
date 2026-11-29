@@ -26,7 +26,7 @@ SlamSystem::SlamSystem(const Config& config) : config_(config), odometry_(config
   loop_closer_ = std::make_unique<LoopCloser>(
       config.loop_closure,
       std::shared_ptr<const StereoRig>(&odometry_.rig(), [](const StereoRig*) {}),
-      std::move(recognizer));
+      std::move(recognizer), config.mapping);
   if (!config.mapping.map_path.empty()) loadMap(config.mapping.map_path);
 }
 

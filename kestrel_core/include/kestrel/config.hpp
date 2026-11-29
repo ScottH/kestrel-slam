@@ -183,7 +183,27 @@ struct MappingConfig {
   double persistence_miss_probability = 0.2;                 ///< P(not detected | still there)
   double persistence_false_alarm_probability = 0.05;         ///< P(detected | gone)
   double persistence_prune_threshold = 0.1;  ///< posterior below which points are removed
-  std::string map_path;                      ///< map to load at start-up (empty → none)
+  // Observations for the persistence filter (theory ch. 09 §4, M7).
+  bool persistence_enable = true;
+  double persistence_min_interval_s = 2.0;  ///< ≤ 1 update per point per interval (independence)
+  double persistence_max_unverified_s = 10.0;     ///< only update ≤ this long after a loop/reloc
+  int persistence_neighbors = 8;                  ///< map keyframes checked per keyframe
+  double persistence_max_distance_m = 3.0;        ///< ... within this distance
+  double persistence_max_angle_deg = 40.0;        ///< ... and optical-axis angle
+  double persistence_max_view_change_deg = 30.0;  ///< descriptor valid up to this viewing change
+  double persistence_match_radius_px = 8.0;       ///< a matching descriptor this close = detected
+  double persistence_disparity_sigma_px = 0.5;    ///< stereo disparity noise (depth tolerance)
+  double persistence_miss_probability_no_depth = 0.4;  ///< P_M when depth is unavailable
+  /// P(depth says "seen through" | point present): only a gross stereo error does that, so this
+  /// observation is much stronger evidence of disappearance than a descriptor mismatch.
+  double persistence_miss_probability_seen_through = 0.05;
+  double stale_keyframe_fraction = 0.5;  ///< keyframes with more points pruned leave recognition
+  // Map size (M7): on save, a keyframe's features are dropped if an already kept keyframe is
+  // this close (same view) and its area did not change. 0 disables culling.
+  double cull_distance_m = 0.3;
+  double cull_angle_deg = 15.0;
+  double changed_fraction = 0.3;  ///< keyframes that saw more misses than this keep features
+  std::string map_path;           ///< map to load at start-up (empty → none)
   /// Localize in the loaded map without changing it (true), or let this session refine it.
   bool fix_loaded_map = true;
 };

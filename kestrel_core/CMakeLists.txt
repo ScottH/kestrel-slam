@@ -59,6 +59,8 @@ add_library(kestrel_core
   src/keyframe_map.cpp
   src/loop_closer.cpp
   src/odometry.cpp
+  src/persistence_filter.cpp
+  src/persistence_observer.cpp
   src/place_recognizer.cpp
   src/slam_system.cpp
   src/stereo_rig.cpp
@@ -130,7 +132,9 @@ if(KESTREL_BUILD_TESTS)
     test_gtsam_smoke
     test_imu
     test_keyframe_map
+    test_lifelong
     test_loop_closure
+    test_persistence
     test_stereo_rig
     test_vio_estimator
   )

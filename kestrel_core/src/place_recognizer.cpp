@@ -44,8 +44,9 @@ class FbowPlaceRecognizer final : public PlaceRecognizer {
       for (const int id : it->second) touched.emplace(id, true);
     }
     for (const auto& [id, unused] : touched) {
-      if (exclude && exclude(id)) continue;
-      out.push_back({id, fbow::fBow::score(bow, bows_.at(id))});
+      const auto it = bows_.find(id);
+      if (it == bows_.end() || (exclude && exclude(id))) continue;  // removed, or excluded
+      out.push_back({id, fbow::fBow::score(bow, it->second)});
     }
     std::sort(out.begin(), out.end(),
               [](const PlaceCandidate& a, const PlaceCandidate& b) { return a.score > b.score; });
@@ -60,6 +61,10 @@ class FbowPlaceRecognizer final : public PlaceRecognizer {
   }
 
   std::size_t size() const override { return bows_.size(); }
+
+  // The inverted index keeps the id; query() skips ids without a BoW vector. Lazy removal keeps
+  // this O(1); the stale entries only cost memory until the map is saved and reloaded.
+  void remove(int id) override { bows_.erase(id); }
 
  private:
   mutable fbow::Vocabulary vocabulary_;  // transform() is not const in FBoW

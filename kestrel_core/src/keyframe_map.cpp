@@ -77,14 +77,17 @@ void saveKeyframeMap(const KeyframeMap& map, const std::string& path) {
   fs << "sessions" << "[";
   for (const auto& s : map.sessions) {
     fs << "{" << "index" << s.index << "name" << s.name << "t_start" << scalar(s.t_start)
-       << "keyframes" << s.keyframes << "}";
+       << "keyframes" << s.keyframes << "points_added" << s.points_added << "points_pruned"
+       << s.points_pruned << "keyframes_culled" << s.keyframes_culled << "}";
   }
   fs << "]";
   fs << "keyframes" << "[";
   for (const auto& k : map.keyframes) {
     fs << "{" << "id" << k.id << "session" << k.session << "t" << scalar(k.t) << "pose"
        << poseToMat(k.T_map_body) << "keypoints" << pointsToMat(k.keypoints, 2) << "descriptors"
-       << k.descriptors << "points" << pointsToMat(k.points, 3) << "}";
+       << k.descriptors << "points" << pointsToMat(k.points, 3) << "angles"
+       << cv::Mat(k.angles, true) << "octaves" << cv::Mat(k.octaves, true) << "persistence"
+       << k.persistence << "stale" << (k.stale ? 1 : 0) << "changed" << (k.changed ? 1 : 0) << "}";
   }
   fs << "]";
   // Edges as four parallel arrays: compact, and one base64 block each.
@@ -110,7 +113,7 @@ KeyframeMap loadKeyframeMap(const std::string& path) {
   }
   KeyframeMap map;
   map.version = static_cast<int>(fs["version"]);
-  if (map.version != kKeyframeMapVersion) {
+  if (map.version < 1 || map.version > kKeyframeMapVersion) {
     throw std::runtime_error("map '" + path + "' has version " + std::to_string(map.version) +
                              ", this build reads version " + std::to_string(kKeyframeMapVersion));
   }
@@ -129,6 +132,11 @@ KeyframeMap loadKeyframeMap(const std::string& path) {
     s.name = static_cast<std::string>(n["name"]);
     s.t_start = scalarOf(n["t_start"]);
     s.keyframes = n["keyframes"];
+    if (map.version >= 2) {
+      s.points_added = n["points_added"];
+      s.points_pruned = n["points_pruned"];
+      s.keyframes_culled = n["keyframes_culled"];
+    }
     map.sessions.push_back(s);
   }
   for (const auto& n : fs["keyframes"]) {
@@ -144,6 +152,18 @@ KeyframeMap loadKeyframeMap(const std::string& path) {
     k.T_map_body = matToPose(pose);
     k.keypoints = matToPoints<cv::Point2f>(keypoints);
     k.points = matToPoints<cv::Point3f>(points);
+    if (map.version >= 2) {
+      n["persistence"] >> k.persistence;
+      cv::Mat angles, octaves;
+      n["angles"] >> angles;
+      n["octaves"] >> octaves;
+      if (!angles.empty())
+        k.angles.assign(angles.ptr<float>(), angles.ptr<float>() + angles.total());
+      if (!octaves.empty())
+        k.octaves.assign(octaves.ptr<int>(), octaves.ptr<int>() + octaves.total());
+      k.stale = static_cast<int>(n["stale"]) != 0;
+      k.changed = static_cast<int>(n["changed"]) != 0;
+    }
     map.keyframes.push_back(std::move(k));
   }
   const cv::FileNode edges = fs["edges"];
@@ -175,7 +195,8 @@ bool identical(const KeyframeMap& a, const KeyframeMap& b) {
   for (std::size_t i = 0; i < a.sessions.size(); ++i) {
     const auto &x = a.sessions[i], &y = b.sessions[i];
     if (x.index != y.index || x.name != y.name || !same(x.t_start, y.t_start) ||
-        x.keyframes != y.keyframes) {
+        x.keyframes != y.keyframes || x.points_added != y.points_added ||
+        x.points_pruned != y.points_pruned || x.keyframes_culled != y.keyframes_culled) {
       return false;
     }
   }
@@ -184,7 +205,9 @@ bool identical(const KeyframeMap& a, const KeyframeMap& b) {
     if (x.id != y.id || x.session != y.session || !same(x.t, y.t) ||
         !samePose(x.T_map_body, y.T_map_body) || !sameMat(x.descriptors, y.descriptors) ||
         !sameMat(pointsToMat(x.keypoints, 2), pointsToMat(y.keypoints, 2)) ||
-        !sameMat(pointsToMat(x.points, 3), pointsToMat(y.points, 3))) {
+        !sameMat(pointsToMat(x.points, 3), pointsToMat(y.points, 3)) ||
+        !sameMat(x.persistence, y.persistence) || x.stale != y.stale || x.changed != y.changed ||
+        x.angles != y.angles || x.octaves != y.octaves) {
       return false;
     }
   }

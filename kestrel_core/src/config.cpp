@@ -279,6 +279,22 @@ void visit(V& v, MappingConfig& c) {
   v.field("persistence_miss_probability", c.persistence_miss_probability);
   v.field("persistence_false_alarm_probability", c.persistence_false_alarm_probability);
   v.field("persistence_prune_threshold", c.persistence_prune_threshold);
+  v.field("persistence_enable", c.persistence_enable);
+  v.field("persistence_min_interval_s", c.persistence_min_interval_s);
+  v.field("persistence_period_s", c.persistence_period_s);
+  v.field("persistence_max_unverified_s", c.persistence_max_unverified_s);
+  v.field("persistence_neighbors", c.persistence_neighbors);
+  v.field("persistence_max_distance_m", c.persistence_max_distance_m);
+  v.field("persistence_max_angle_deg", c.persistence_max_angle_deg);
+  v.field("persistence_max_view_change_deg", c.persistence_max_view_change_deg);
+  v.field("persistence_match_radius_px", c.persistence_match_radius_px);
+  v.field("persistence_disparity_sigma_px", c.persistence_disparity_sigma_px);
+  v.field("persistence_miss_probability_no_depth", c.persistence_miss_probability_no_depth);
+  v.field("persistence_miss_probability_seen_through", c.persistence_miss_probability_seen_through);
+  v.field("stale_keyframe_fraction", c.stale_keyframe_fraction);
+  v.field("cull_distance_m", c.cull_distance_m);
+  v.field("cull_angle_deg", c.cull_angle_deg);
+  v.field("changed_fraction", c.changed_fraction);
   v.field("map_path", c.map_path);
   v.field("fix_loaded_map", c.fix_loaded_map);
 }

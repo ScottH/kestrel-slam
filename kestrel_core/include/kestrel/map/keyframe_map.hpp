@@ -23,7 +23,11 @@
 //
 // Version history:
 //   1  keyframes (session, time, pose, keypoints, descriptors, 3D points), pose-graph edges,
-//      sessions, camera and vocabulary metadata. Persistence state per point is planned for M7.
+//      sessions, camera and vocabulary metadata.
+//   2  (M7) per point: persistence-filter state (theory ch. 09); per keyframe: `stale` (its scene
+//      has mostly gone: kept in the pose graph, not used for place recognition). Pruned points
+//      and culled keyframes' features are not written. Version-1 files still load (with fresh
+//      filters).
 
 #pragma once
 
@@ -36,7 +40,7 @@
 
 namespace kestrel {
 
-constexpr int kKeyframeMapVersion = 1;
+constexpr int kKeyframeMapVersion = 2;
 
 struct MapKeyframe {
   int id = -1;      ///< unique within the map (see LoopCloser: session × kSessionIdStride + n)
@@ -46,6 +50,14 @@ struct MapKeyframe {
   std::vector<cv::Point2f> keypoints;  ///< left keypoints, rectified pixels
   cv::Mat descriptors;                 ///< ORB, CV_8U, one row per keypoint
   std::vector<cv::Point3f> points;     ///< 3D in the rectified left camera, NaN without depth
+  std::vector<float> angles;           ///< (v2) ORB orientation per keypoint [deg]
+  std::vector<int> octaves;            ///< (v2) ORB pyramid level per keypoint
+  /// Persistence filter per point: one row (t_last, log Λ, log E⁻) per point, CV_64F; the birth
+  /// time is the keyframe time t. Empty: fresh filters (version-1 maps).
+  cv::Mat persistence;
+  bool stale = false;
+  /// Its view of the map had many misses: it records a changed area, so it is never culled.
+  bool changed = false;
 };
 
 struct MapEdge {
@@ -60,6 +72,10 @@ struct MapSession {
   std::string name;  ///< e.g. the dataset or bag it was recorded from
   double t_start = 0.0;
   int keyframes = 0;
+  // Statistics at save time (M7), for the map's history over sessions.
+  int points_added = 0;      ///< 3D points of this session's keyframes that were kept
+  int points_pruned = 0;     ///< map points pruned during this session (any session's)
+  int keyframes_culled = 0;  ///< this session's keyframes stored without features (redundant)
 };
 
 struct KeyframeMap {

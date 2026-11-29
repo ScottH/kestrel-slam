@@ -53,6 +53,11 @@ relocalization:
   - {map: tumvi_room1, query: tumvi_room3, query_options: ["--start-frame", "1200"]}
   - {map: tumvi_room1, query: tumvi_room5, query_options: ["--start-frame", "1200"]}
 
+# Lifelong chains for tools/lifelong_report.py (M7): each session starts in the previous one's map.
+lifelong:
+  - {name: tumvi_rooms, sessions: [tumvi_room1, tumvi_room2, tumvi_room3, tumvi_room4, tumvi_room5, tumvi_room6]}
+  - {name: euroc_machine_hall, sessions: [euroc_MH_01_easy, euroc_MH_02_easy, euroc_MH_03_medium, euroc_MH_04_difficult, euroc_MH_05_difficult]}
+
 # Quick CI regression test (`regression_report.py --ci`, run by .github/workflows/ci.yml).
 # Short clips cut with tools/make_ci_clip.py and published as the release asset
 # `kestrel_ci_data.tar.gz` (see docs/benchmarks.md). Keep the whole CI run under ~5 minutes.

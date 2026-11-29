@@ -37,8 +37,12 @@ constexpr int kMinKeyframesBetweenLoops = 5;
 }  // namespace
 
 LoopCloser::LoopCloser(const LoopClosureConfig& config, std::shared_ptr<const StereoRig> rig,
-                       std::unique_ptr<PlaceRecognizer> recognizer)
-    : config_(config), rig_(std::move(rig)), recognizer_(std::move(recognizer)) {
+                       std::unique_ptr<PlaceRecognizer> recognizer, const MappingConfig& mapping)
+    : config_(config),
+      mapping_(mapping),
+      rig_(std::move(rig)),
+      observer_(std::make_unique<PersistenceObserver>(mapping, rig_)),
+      recognizer_(std::move(recognizer)) {
   gtsam::ISAM2Params params;
   params.relinearizeThreshold = 0.01;
   params.relinearizeSkip = 1;
@@ -148,12 +152,24 @@ void LoopCloser::loadMap(const KeyframeMap& map, bool fixed) {
   gtsam::Values values;
   int max_session = -1;
   for (const auto& k : map.keyframes) {
-    Record r{k.id, k.session, k.t, k.T_map_body, KeyframeFeatures{}};
+    Record r{k.id, k.session, k.t, k.T_map_body, KeyframeFeatures{}, PointStates{}};
     r.features.rectified = k.keypoints;
     r.features.descriptors = k.descriptors;
     r.features.points = k.points;
-    for (const auto& p : k.points) r.features.with_depth += std::isfinite(p.z);
-    if (recognizer_ && !k.descriptors.empty()) recognizer_->add(k.id, k.descriptors);
+    r.features.angles = k.angles;
+    r.features.octaves = k.octaves;
+    for (const auto& p : k.points) r.features.with_depth += hasDepth(p);
+    r.states = PointStates::fresh(r.features, k.t, mapping_.persistence_expected_lifetime_s);
+    if (k.persistence.rows == static_cast<int>(k.points.size())) {  // saved evidence (v2 maps)
+      for (int j = 0; j < k.persistence.rows; ++j) {
+        r.states.filters[j] = PersistenceFilter::fromState(
+            k.t, k.persistence.at<double>(j, 0), k.persistence.at<double>(j, 1),
+            k.persistence.at<double>(j, 2), mapping_.persistence_expected_lifetime_s);
+      }
+    }
+    r.stale = k.stale;
+    r.changed = k.changed;
+    if (recognizer_ && !k.descriptors.empty() && !k.stale) recognizer_->add(k.id, k.descriptors);
     values.insert(K(k.id), k.T_map_body);
     // A fixed map: every keyframe is pinned. Otherwise only the first one fixes the gauge.
     if (fixed || records_.empty()) {
@@ -197,6 +213,12 @@ KeyframeMap LoopCloser::exportMap(const std::string& session_name) const {
   map.baseline = K_rig.baseline();
   std::lock_guard<std::mutex> lock(state_mutex_);
   MapSession current{session_, session_name, 0.0, 0};
+  current.points_pruned = persistence_stats_.pruned;
+  // Culling (M7): keyframes in id order (older sessions first); a keyframe that repeats the view
+  // of an already kept one, over an unchanged area, keeps only its pose.
+  const gtsam::Rot3 R_B_C = rig_->bodyToRectifiedLeft().rotation();
+  const double cull_angle = mapping_.cull_angle_deg * M_PI / 180.0;
+  std::vector<std::pair<gtsam::Point3, gtsam::Point3>> kept;  // camera centre, optical axis
   for (const auto& [id, r] : records_) {
     const auto pose = optimized_.find(id);
     if (pose == optimized_.end()) continue;  // not in the graph (session not relocalized)
@@ -205,11 +227,45 @@ KeyframeMap LoopCloser::exportMap(const std::string& session_name) const {
     k.session = r.session;
     k.t = r.t;
     k.T_map_body = pose->second;
-    k.keypoints = r.features.rectified;
-    k.descriptors = r.features.descriptors;
-    k.points = r.features.points;
+    k.stale = r.stale;
+    k.changed = r.changed;
     if (r.session == session_) {
       if (current.keyframes++ == 0) current.t_start = r.t;
+    }
+    const gtsam::Point3 centre = pose->second.translation();
+    const gtsam::Point3 axis = (pose->second.rotation() * R_B_C).rotate(gtsam::Point3(0, 0, 1));
+    bool culled = false;
+    if (mapping_.cull_distance_m > 0 && !r.changed && !r.stale) {
+      for (const auto& [c, a] : kept) {
+        if ((c - centre).norm() < mapping_.cull_distance_m &&
+            std::acos(std::clamp(a.dot(axis), -1.0, 1.0)) < cull_angle) {
+          culled = true;
+          break;
+        }
+      }
+    }
+    if (culled) {
+      current.keyframes_culled += r.session == session_;
+    } else if (!r.stale) {
+      kept.emplace_back(centre, axis);
+      // Write only the points that survive, with their filter state.
+      std::vector<double> state;
+      for (std::size_t j = 0; j < r.features.points.size(); ++j) {
+        if (!r.states.pruned.empty() && r.states.pruned[j]) continue;
+        k.keypoints.push_back(r.features.rectified[j]);
+        k.points.push_back(r.features.points[j]);
+        k.descriptors.push_back(r.features.descriptors.row(static_cast<int>(j)));
+        if (j < r.features.angles.size()) {
+          k.angles.push_back(r.features.angles[j]);
+          k.octaves.push_back(r.features.octaves[j]);
+        }
+        const PersistenceFilter& f = r.states.filters[j];
+        state.insert(state.end(), {f.lastTime(), f.logLambda(), f.logPartialEvidence()});
+        if (r.session == session_ && hasDepth(r.features.points[j])) ++current.points_added;
+      }
+      if (!state.empty())
+        k.persistence =
+            cv::Mat(static_cast<int>(state.size() / 3), 3, CV_64F, state.data()).clone();
     }
     map.keyframes.push_back(std::move(k));
   }
@@ -288,6 +344,7 @@ void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) 
     std::lock_guard<std::mutex> lock(state_mutex_);
     relocalized_ = true;
     relocalization_t_ = query.t;
+    last_verified_t_ = query.t;
     for (auto& e : events) loops_.push_back(e);
   }
   hypotheses_.clear();
@@ -321,7 +378,13 @@ KeyframeFeatures LoopCloser::describe(const cv::Mat& left, const cv::Mat& right)
   cv::cornerSubPix(left, pl, cv::Size(3, 3), cv::Size(-1, -1), subpix);
   out.rectified = rig_->rectifyLeft(pl);
   out.descriptors = dl;
-  out.points.assign(kl.size(), cv::Point3f(std::numeric_limits<float>::quiet_NaN(), 0, 0));
+  for (const auto& k : kl) {
+    out.angles.push_back(k.angle);
+    out.octaves.push_back(k.octave);
+  }
+  out.points.assign(kl.size(), cv::Point3f(std::numeric_limits<float>::quiet_NaN(),
+                                           std::numeric_limits<float>::quiet_NaN(),
+                                           std::numeric_limits<float>::quiet_NaN()));
   if (kr.empty()) return out;
   const auto rr = rig_->rectifyRight(pr);
 
@@ -394,7 +457,7 @@ int LoopCloser::verify(const KeyframeFeatures& match, const KeyframeFeatures& qu
   std::vector<int> index;
   cv::Mat train;
   for (std::size_t i = 0; i < match.points.size(); ++i) {
-    if (std::isnan(match.points[i].x)) continue;
+    if (!hasDepth(match.points[i])) continue;
     index.push_back(static_cast<int>(i));
     train.push_back(match.descriptors.row(static_cast<int>(i)));
   }
@@ -531,7 +594,9 @@ void LoopCloser::optimize(int iterations) {
 
 void LoopCloser::process(KeyframeInput kf) {
   const int id = id_offset_ + kf.id;
-  Record record{id, session_, kf.t, kf.T_odom_body, describe(kf.left, kf.right)};
+  Record record{id, session_, kf.t, kf.T_odom_body, describe(kf.left, kf.right), PointStates{}};
+  record.states =
+      PointStates::fresh(record.features, kf.t, mapping_.persistence_expected_lifetime_s);
   const bool first_of_session = last_id_ < 0 || records_.at(last_id_).session != session_;
   if (inGraph()) {
     addOdometryNode(record);
@@ -546,6 +611,12 @@ void LoopCloser::process(KeyframeInput kf) {
   const int previous_id = first_of_session ? -1 : last_id_;
   last_id_ = id;
   optimize(0);
+  detectLoop(records_.at(id), previous_id);
+  updatePersistence(id, kf.left, kf.right);
+}
+
+void LoopCloser::detectLoop(const Record& record, int previous_id) {
+  const int id = record.id;
 
   if (!recognizer_ || record.features.descriptors.empty()) return;
   recognizer_->add(id, record.features.descriptors);
@@ -553,7 +624,7 @@ void LoopCloser::process(KeyframeInput kf) {
 
   // 2. Propose: best keyframe not in this session's recent past (before relocalization: only
   // keyframes of the loaded map), score normalized by the query's own neighbour.
-  const double recent_cut = kf.t - config_.exclude_recent_s;
+  const double recent_cut = record.t - config_.exclude_recent_s;
   const bool relocalizing = !inGraph();
   const auto candidates = recognizer_->query(
       record.features.descriptors, 1, [this, recent_cut, relocalizing](int other) {
@@ -591,7 +662,7 @@ void LoopCloser::process(KeyframeInput kf) {
   gtsam::Pose3 T_mc_qc;
   const int inliers = verify(match.features, record.features, &T_mc_qc);
   if (inliers < config_.min_inliers) {
-    KLOG_DEBUG("loop candidate " << best.id << " → " << kf.id << " rejected (" << inliers
+    KLOG_DEBUG("loop candidate " << best.id << " → " << id << " rejected (" << inliers
                                  << " PnP inliers)");
     return;
   }
@@ -604,16 +675,94 @@ void LoopCloser::process(KeyframeInput kf) {
     consistent_count_ = 0;
     return;
   }
-  LoopEvent event{id, best.id, kf.t, match.t, T_mb_qb, inliers, normalized};
+  LoopEvent event{id, best.id, record.t, match.t, T_mb_qb, inliers, normalized};
+  last_verified_t_ = record.t;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     loops_.push_back(event);
   }
-  KLOG_INFO("loop closed: keyframe " << id << " (t=" << kf.t << ") ↔ " << best.id
+  KLOG_INFO("loop closed: keyframe " << id << " (t=" << record.t << ") ↔ " << best.id
                                      << " (t=" << match.t << "), " << inliers << " inliers, score "
                                      << normalized << ", correction "
                                      << T_map_odom_.translation().norm() << " m");
   consistent_count_ = 0;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Lifelong mapping (M7): persistence of map points
+// ------------------------------------------------------------------------------------------------
+
+void LoopCloser::updatePersistence(int id, const cv::Mat& left, const cv::Mat& right) {
+  if (!mapping_.persistence_enable || !inGraph()) return;
+  Record& q = records_.at(id);
+  // A pose error looks exactly like a changed world: only observe shortly after the pose was
+  // verified against the map (theory ch. 09 §8).
+  if (last_verified_t_ < 0 || q.t - last_verified_t_ > mapping_.persistence_max_unverified_s)
+    return;
+  // Each point accepts one update per persistence_min_interval_s anyway: observing at every
+  // keyframe (10 Hz) would compute disparity and descriptors for nothing.
+  if (q.t - last_persistence_t_ < mapping_.persistence_period_s) return;
+  last_persistence_t_ = q.t;
+
+  const gtsam::Rot3 R_B_C = rig_->bodyToRectifiedLeft().rotation();
+  const double max_angle = mapping_.persistence_max_angle_deg * M_PI / 180.0;
+  gtsam::Pose3 T_map_q;
+  std::vector<std::tuple<double, int, gtsam::Pose3>> near;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    T_map_q = optimized_.at(id);
+    const gtsam::Point3 axis_q = (T_map_q.rotation() * R_B_C).rotate(gtsam::Point3(0, 0, 1));
+    for (const auto& [rid, pose] : optimized_) {
+      if (rid == id) continue;
+      const Record& r = records_.at(rid);
+      if (r.stale || r.states.with_depth == 0) continue;
+      if (r.session == session_ && r.t > q.t - config_.exclude_recent_s) continue;  // too recent
+      const double dist = (pose.translation() - T_map_q.translation()).norm();
+      if (dist > mapping_.persistence_max_distance_m) continue;
+      const gtsam::Point3 axis = (pose.rotation() * R_B_C).rotate(gtsam::Point3(0, 0, 1));
+      if (std::acos(std::clamp(axis.dot(axis_q), -1.0, 1.0)) > max_angle) continue;
+      near.emplace_back(dist, rid, pose);
+    }
+  }
+  if (near.empty()) return;
+  const std::size_t k = std::min<std::size_t>(near.size(), mapping_.persistence_neighbors);
+  std::partial_sort(near.begin(), near.begin() + static_cast<long>(k), near.end(),
+                    [](const auto& a, const auto& b) { return std::get<0>(a) < std::get<0>(b); });
+  const cv::Mat disparity = observer_->disparity(left, right);
+
+  PersistenceStats stats;
+  for (std::size_t i = 0; i < k; ++i) {
+    const int rid = std::get<1>(near[i]);
+    Record& m = records_.at(rid);
+    observer_->observe(q.t, T_map_q, q.features, left, disparity, std::get<2>(near[i]), &m.features,
+                       &m.states, &stats);
+    if (m.states.pruned_count > mapping_.stale_keyframe_fraction * m.states.with_depth) {
+      m.stale = true;  // its scene has mostly gone: no longer a place to recognize
+      if (recognizer_) recognizer_->remove(rid);
+      KLOG_DEBUG("map: keyframe " << rid << " is stale (" << m.states.pruned_count << " of "
+                                  << m.states.with_depth << " points pruned)");
+    }
+  }
+  if (stats.observations() >= 20) {
+    q.changed =
+        stats.missed + stats.seen_through > mapping_.changed_fraction * stats.observations();
+  }
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  persistence_stats_ += stats;
+}
+
+PersistenceStats LoopCloser::persistenceStats() const {
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  return persistence_stats_;
+}
+
+void LoopCloser::pointCounts(int* alive, int* pruned) const {
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  *alive = *pruned = 0;
+  for (const auto& [id, r] : records_) {
+    *pruned += r.states.pruned_count;
+    *alive += r.states.with_depth - r.states.pruned_count;
+  }
 }
 
 }  // namespace kestrel

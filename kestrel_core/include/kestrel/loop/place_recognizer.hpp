@@ -52,6 +52,9 @@ class PlaceRecognizer {
 
   /// Number of keyframes in the database.
   virtual std::size_t size() const = 0;
+
+  /// Removes a keyframe (e.g. a stale one whose scene no longer exists, theory ch. 09 §5).
+  virtual void remove(int id) = 0;
 };
 
 /// FBoW-backed recognizer. Throws std::runtime_error if the vocabulary cannot be loaded.

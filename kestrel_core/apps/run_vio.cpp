@@ -326,6 +326,12 @@ int main(int argc, char** argv) {
       slam.saveMap(save_map, std::filesystem::path(argv[1]).filename().string());
     int loops = 0;
     double relocalized_after = -1.0;
+    kestrel::PersistenceStats ps;
+    int points_alive = 0, points_pruned = 0;
+    if (const auto* lc = slam.loopCloser()) {
+      ps = lc->persistenceStats();
+      lc->pointCounts(&points_alive, &points_pruned);
+    }
     if (const auto* lc = slam.loopCloser(); lc && lc->hasMap() && lc->relocalizationTime() >= 0) {
       relocalized_after = lc->relocalizationTime() - t_first;
     }
@@ -368,7 +374,13 @@ int main(int argc, char** argv) {
         << ",\n  \"masked_frames\": " << masked_frames
         << ",\n  \"injected_frames\": " << overlay_frames
         << ",\n  \"map_loaded\": " << (load_map.empty() ? "false" : "true")
-        << ",\n  \"relocalized_after_s\": " << relocalized_after << "\n}\n";
+        << ",\n  \"relocalized_after_s\": " << relocalized_after
+        << ",\n  \"persistence\": {\"keyframe_pairs\": " << ps.keyframes_checked
+        << ", \"detected\": " << ps.detected << ", \"missed\": " << ps.missed
+        << ", \"seen_through\": " << ps.seen_through << ", \"occluded\": " << ps.occluded
+        << ", \"no_depth\": " << ps.no_depth << ", \"pruned\": " << ps.pruned
+        << ", \"points_alive\": " << points_alive << ", \"points_pruned\": " << points_pruned
+        << "}\n}\n";
 #ifdef KESTREL_WITH_FOXGLOVE
     kestrel::setLogSink({});  // the visualizer is about to be destroyed
 #endif

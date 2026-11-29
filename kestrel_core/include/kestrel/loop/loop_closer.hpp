@@ -37,6 +37,13 @@
 // map ← odom. Only then are the session's keyframes and odometry edges inserted, already
 // transformed into the map frame, and from then on everything works as in a single session.
 // Until then mapFromOdom() is meaningless and relocalized() is false.
+//
+// Lifelong mapping (M7, theory ch. 09): shortly after a verified loop or relocalization, a new
+// keyframe checks the 3D points of nearby older keyframes (PersistenceObserver): each point's
+// persistence filter learns whether it is still there. Pruned points stop being used for
+// verification; a keyframe whose points are mostly gone is "stale" and leaves place
+// recognition. On export, pruned points are dropped and keyframes that only repeat an unchanged
+// view are stored without features, so the map grows only where the world changed.
 
 #pragma once
 
@@ -52,8 +59,10 @@
 #include <vector>
 
 #include "kestrel/config.hpp"
+#include "kestrel/loop/keyframe_features.hpp"
 #include "kestrel/loop/place_recognizer.hpp"
 #include "kestrel/map/keyframe_map.hpp"
+#include "kestrel/mapping/persistence_observer.hpp"
 #include "kestrel/sensors/stereo_rig.hpp"
 
 namespace gtsam {
@@ -83,19 +92,12 @@ struct LoopEvent {
   double score = 0.0;  ///< normalized BoW score
 };
 
-/// The geometric description of a keyframe used for verification.
-struct KeyframeFeatures {
-  std::vector<cv::Point2f> rectified;  ///< left keypoints, rectified pixels
-  cv::Mat descriptors;                 ///< ORB, one row per keypoint
-  std::vector<cv::Point3f> points;     ///< 3D in the rectified left camera (NaN if no stereo)
-  int with_depth = 0;
-};
-
 class LoopCloser {
  public:
   /// `recognizer` may be null: then only odometry edges are kept (loop detection disabled).
   LoopCloser(const LoopClosureConfig& config, std::shared_ptr<const StereoRig> rig,
-             std::unique_ptr<PlaceRecognizer> recognizer);
+             std::unique_ptr<PlaceRecognizer> recognizer,
+             const MappingConfig& mapping = MappingConfig());
   ~LoopCloser();
 
   LoopCloser(const LoopCloser&) = delete;
@@ -130,6 +132,13 @@ class LoopCloser {
   double relocalizationTime() const;
   int session() const { return session_; }
 
+  // --- lifelong mapping (M7) ------------------------------------------------------------------
+
+  /// Totals of all persistence observations so far.
+  PersistenceStats persistenceStats() const;
+  /// Map points alive / pruned so far, over all keyframes in memory (for reports).
+  void pointCounts(int* alive, int* pruned) const;
+
   // --- building blocks, public for tests and tools
   // ------------------------------------------------
 
@@ -153,9 +162,14 @@ class LoopCloser {
     double t;
     gtsam::Pose3 T_odom_body;
     KeyframeFeatures features;
+    PointStates states;    ///< persistence of each point (M7)
+    bool stale = false;    ///< most points gone: not used for place recognition
+    bool changed = false;  ///< its view of the map had many misses (keep it in the map)
   };
 
   void process(KeyframeInput keyframe);
+  void detectLoop(const Record& record, int previous_id);
+  void updatePersistence(int id, const cv::Mat& left, const cv::Mat& right);
   void addOdometryNode(const Record& record);
   MapEdge odometryEdge(const Record& from, const Record& to) const;
   /// Relocalization step for a verified candidate in the loaded map (see class comment).
@@ -165,7 +179,11 @@ class LoopCloser {
   void workerLoop();
 
   LoopClosureConfig config_;
+  MappingConfig mapping_;
   std::shared_ptr<const StereoRig> rig_;
+  std::unique_ptr<PersistenceObserver> observer_;
+  double last_verified_t_ = -1.0;      ///< time of the last accepted loop / relocalization
+  double last_persistence_t_ = -1e18;  ///< time of the last persistence observation step
   std::unique_ptr<PlaceRecognizer> recognizer_;
   std::unique_ptr<gtsam::ISAM2> isam_;
 
@@ -195,6 +213,7 @@ class LoopCloser {
   gtsam::Pose3 T_map_odom_;
   bool relocalized_ = false;
   double relocalization_t_ = -1.0;
+  PersistenceStats persistence_stats_;
 
   // Worker thread and its queue, guarded by queue_mutex_.
   std::mutex queue_mutex_;

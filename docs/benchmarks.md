@@ -81,6 +81,42 @@ Metrics (`tools/evaluate.py`, evo):
   metric scale).
 * **RPE 1 m**: relative translation error over 1 m segments (drift per metre).
 
+## M7: lifelong mapping (persistence filter)
+
+`tools/lifelong_report.py` at commit `b2dc19a` (2026-11-29, same machine). Each session starts
+in the map saved by the previous one (`--load-map` + `--save-map`), so evidence, pruning and
+culling accumulate as on a robot running for days. The scenes are static, so **every pruned
+point is a false prune**.
+
+| Chain | # | Sequence | Relocalized after [s] | Cross-session RMSE [m] | Map: keyframes (with features) | Map: 3D points | Map file [MB] | Persistence observations | Pruned | Pruned fraction | ms/frame med / p95 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| tumvi_rooms | 1 | tumvi_room1 | (map) | – | 1380 (381) | 110729 | 17.1 | 313997 | 0 | 0.00 % | 25 / 200 |
+| tumvi_rooms | 2 | tumvi_room2 | 1.1 | 0.026 | 2795 (502) | 144050 | 22.6 | 511958 | 76 | 0.01 % | 19 / 199 |
+| tumvi_rooms | 3 | tumvi_room3 | 1.2 | 0.019 | 4230 (606) | 172361 | 27.7 | 383339 | 171 | 0.04 % | 81 / 196 |
+| tumvi_rooms | 4 | tumvi_room4 | 1.1 | 0.021 | 5343 (782) | 218099 | 35.3 | 244982 | 95 | 0.04 % | 23 / 188 |
+| tumvi_rooms | 5 | tumvi_room5 | 1.3 | 0.021 | 6804 (976) | 274110 | 44.3 | 426579 | 238 | 0.06 % | 94 / 230 |
+| tumvi_rooms | 6 | tumvi_room6 | 1.2 | 0.022 | 8038 (1098) | 310861 | 50.4 | 324456 | 4773 | 1.47 % | 14 / 260 |
+| euroc_machine_hall | 1 | euroc_MH_01_easy | (map) | – | 1888 (255) | 85462 | 14.0 | 118789 | 0 | 0.00 % | 66 / 235 |
+| euroc_machine_hall | 2 | euroc_MH_02_easy | 1.1 | 0.034 | 3545 (465) | 149857 | 25.9 | 172074 | 245 | 0.14 % | 86 / 248 |
+
+* **Relocalization and consistency survive the chain.** Every session relocalizes in 1.1–1.3 s,
+  and the TUM-VI rooms stay at 1.9–2.6 cm cross-session error through session 6, measured through
+  room1's alignment. The map does not degrade as sessions accumulate.
+* **False prunes** are 0.01–0.14 % per session, except room6 at 1.47 %. All are below the M7
+  exit's 2 %. room6's within-session loops are all accurate (0 of 49 off by > 0.2 m). The cause is
+  open (roadmap M7).
+* **Map size:** culling halves the first map (room1: 381 of 1380 keyframes keep features, 17 MB
+  vs. 56 MB in M6). Later sessions add 100–200 keyframes each, because each TUM-VI room
+  recording is a different handheld path with new viewpoints. Whether the size stays bounded on a
+  *repeated* route is the D14 test.
+* **Single sessions are unchanged:** the 8-sequence regression gives identical ATE on every
+  sequence, and the cost is neutral (44 / 190 ms per frame median / p95 vs. 49 / 186 ms before
+  M7). The CI clip matches its baseline and stays deterministic.
+* **What the synthetic multi-day test showed** (`test_lifelong`, theory ch. 09 §4.1): re-detection
+  with the ORB detector missed 57 % of unchanged points. Guided descriptors brought that to ≈ 1 %
+  in simulation and **6–11 %** on these real sequences, against **37 %** with a single guided
+  descriptor before the ±2 px neighbourhood.
+
 ## M6: multi-session maps and relocalization
 
 `tools/relocalization_report.py` at commit `abd68f4` (2026-11-28, same machine). For each pair, the

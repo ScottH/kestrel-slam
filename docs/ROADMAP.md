@@ -34,12 +34,51 @@ this file tracks *what is done* and *what is next*.
 | M10 | Benchmarking, tuning, Jetson performance | ⬜ |
 | M11 | Tutorial chapters per module | ⬜ (theory chapters done) |
 | M12 | Long-term operation in changing spaces: height-band filter, exclusion zones | ⬜ |
+| M13 | Ground-robot motion: wheel odometry, standstill, degenerate motion | ⬜ |
 | v1.0 | [Definition of "solid"](#definition-of-solid-v10-release-criteria) met | ⬜ |
 
 **Recommended order**:
-M1 → M3 (synthetic) → M2 → M3 (EuRoC) → M3 (your data) → M5 → M4 → M6 → M7 → M8 → M12 → M9 → M10.
+M1 → M3 (synthetic) → M2 → M3 (EuRoC) → M3 (your data) → M5 → M4 → M6 → M7 → M8 → M12 → M9 → M13 → M10.
 Start data collection (**D1–D4**) now, in parallel with M1. Calibration is the long pole for
 running on your own camera.
+
+## Handbook review — best practices still to integrate
+
+We compared this roadmap with the *SLAM Handbook* (Carlone, Kim, Barfoot, Cremers, Dellaert,
+eds., Cambridge University Press, compiled April 2026; *HB* below). The tasks it suggested are
+folded into the milestones below and tagged **📖 HB §x.y, p.N** (book page numbers, not PDF
+pages). Highest value first:
+
+| # | Idea (HB) | Where | Effort |
+|---|-----------|-------|--------|
+| 1 | Pairwise consistency (PCM, max-clique) over loop / relocalization hypotheses (§3.2.2) | M5, M6 | M |
+| 2 | Graduated non-convexity (GTSAM `GncOptimizer`) as the pose-graph safety net (§3.3.3–3.3.4) | M5 | M |
+| 3 | Loop candidates gated by the back-end's pose uncertainty (Prelude I.3) | M5, M12 | S–M |
+| 4 | Don't trust the odometry backbone blindly: soften edges over resets / weak tracking (Ch. 3, p. 96–98) | M5 | S |
+| 5 | Wheel odometry, planar priors, slip gating (§12.4, §11.5) | **M13** (new) | L |
+| 6 | Degenerate-motion detection (straight aisles) and honest covariance for Nav2 (§11.3.3) | M3, M9, M13 | M |
+| 7 | Standstill: zero-velocity factors, information-based keyframes (§II.1.3, §7.4.1) | M3, M13 | S–M |
+| 8 | Experience-based map growth and a memory budget by usefulness (§15.3.1) | M7 | M |
+| 9 | Object-level change detection; gate change updates on localization quality (§15.3.2–15.3.3) | M8, M12 | S–M |
+| 10 | Metrics beyond ATE: tracking %, relocalization %, repeatability, latency tails, memory, power (§18.8, §II.3) | M10, v1.0 | S–M |
+| 11 | Calibration-health monitoring over weeks; time-offset check (§II.2.3, §11.4.2–11.4.3) | M9 | M |
+| 12 | Faster dense integration: projective, hashed voxel blocks (§5.4.4) | M8, M10 | M–L |
+
+**Cautions from the book** (and how the plan now handles them):
+* *Hard removal by class* (`ignore_classes: [forklift, pallet]`) throws away useful static
+  structure; removing only points whose label **conflicts with the map** works better (HB §16.3.1,
+  p. 472). → M4 / M12 use masks as soft evidence; hard masks only for `person`.
+* *A fixed loaded map with no re-optimization* bakes in wrong associations for weeks (HB §15.3.1.3,
+  p. 435). → M7 map maintenance job.
+* *Removing outliers greedily after a local least-squares solve* depends on the initial guess,
+  and front-end checks are necessary but not sufficient (HB §3.3, p. 85–89). → M5 PCM + GNC. Stiff
+  odometry should come from real covariances, not tuned constants.
+* *Fixed-rate keyframes in a 2 s window* lose the motion information during long stops; iSAM2
+  latency can spike (HB §7.4.1, p. 208; §11.4.1, p. 327). → M3 / M10.
+* *EuRoC/TUM-VI never exercise ground-robot degeneracy* (HB Table 11.1, p. 326). M12's thinning
+  of low features makes it worse. → M13 and D21.
+* *Online extrinsic calibration under planar motion* can be ill-posed (HB p. 329) → monitor and
+  alert; never update silently.
 
 ---
 
@@ -166,6 +205,16 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
       recordings)
 - [ ] Performance: keyframe solve is 28 ms median on TUM-VI, ~60 ms in the denser simulation;
       tune lag / keyframe rate / landmark count (M10)
+- [ ] Standstill handling: detect no-motion → zero-velocity / no-motion factors, and *replace*
+      the newest keyframe instead of adding one, so the window keeps the last real motion
+      (📖 HB §II.1.3, p. 187; DM-VIO's delayed marginalization §7.8.1, p. 221)
+- [ ] Keyframes chosen by new information (parallax, newly triangulated features) rather than a
+      fixed 0.1 s interval (📖 HB §7.4.1, p. 208)
+- [ ] Stereo-inertial initialization while moving (gravity, velocity, bias from the first
+      keyframes) for restarts on a moving robot (📖 HB §11.1.2, p. 307; §7.3.7, p. 207)
+- [ ] IMU fault handling: gaps and saturation → inflate noise or reset (📖 HB §11.5, p. 331)
+- [ ] Observability monitor: marginal covariance of roll, pitch, yaw and accelerometer bias;
+      flag degenerate motion (constant-velocity straight lines) (📖 HB §11.3.3, p. 325–326, Table 11.1)
 
 **Verify**
 - [x] Synthetic end-to-end (`test_vio_estimator`, 20 s / 20 m circle): final error 0.5 cm
@@ -174,6 +223,10 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
 - [x] 3 % gross outliers: 0 resets, final error 0.5 cm, 317 mismatches reported
 - [x] Deterministic: two runs on the same data give identical trajectories
 - [ ] Fixed-lag smoother vs. full batch solve on a short sequence (nice-to-have)
+- [ ] Synthetic straight-line, constant-velocity run: the degeneracy flag rises, the estimate
+      does not diverge (📖 HB Table 11.1)
+- [ ] Consistency: Monte-Carlo NEES (pose, yaw) on synthetic data; first-estimate-Jacobian /
+      yaw-gauge experiment if inconsistent (📖 HB §11.3, p. 320; §11.4.1, p. 328)
 
 **Data**: TUM-VI room1–6 (downloaded; ETH's EuRoC servers proved too slow — EuRoC is optional);
 **D1–D3** (calibration); **D4–D7**.
@@ -242,6 +295,11 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
 - [ ] External mask as a ROS topic (with the node, M9)
 - [ ] Optional ONNX segmentation plug-in (YOLO-seg class) behind a CMake flag. This is the remedy
       for slow movers (below); it needs onnxruntime in the image
+- [ ] Masks as **soft** evidence: a class mask tightens the reprojection gate and lengthens the
+      confirmation delay instead of deleting features (a parked forklift is good structure); only
+      `person` is masked hard (📖 HB §15.2.1, p. 425–426; SuMa++ result §16.3.1, p. 472)
+- [ ] Only if D9 fails: track one large rigid mover (constant-velocity factors) instead of just
+      rejecting it; the book finds this pays off only beyond ~70 % occlusion (📖 HB §15.2.2, p. 426)
 
 **Verify**
 - [x] Synthetic: a moving cluster with 30 % of the features keeps ATE within 10 % of the static
@@ -284,6 +342,25 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
       every loop against ground truth; `tools/regression_report.py` compares VIO vs. SLAM and checks for regressions
 - [x] Foxglove: pose graph `/slam/graph` (odometry edges, magenta loop closures), corrected path
       `/slam/path`, window factor graph `/vio/factors` (IMU + visual factors), factor counts
+- [ ] **PCM**: buffer verified loop hypotheses, test them pairwise (cycle loop–odometry–loop–
+      odometry against identity, χ² threshold growing with the odometry between them), accept the
+      maximum clique; require a clique ≥ 3 in aliased maps (📖 HB §3.2.2, p. 81–85)
+- [ ] **GNC** back-end: background batch `GncOptimizer<LM>` (truncated least squares, odometry
+      edges as known inliers) after each loop batch, re-seed iSAM2; ablate against the current
+      χ² removal on room1/4/6, MH_01 and D10 (📖 HB §3.3.3–3.3.4, p. 89–97; PCM + GNC best, p. 98)
+- [ ] Spatial gating: when localized, only keyframes inside the predicted pose's 3σ region are
+      loop candidates; anything outside needs a PCM clique (📖 HB Prelude I.3, p. 10)
+- [ ] Odometry edges that span a VIO reset or a weak-tracking interval get inflated covariance
+      and are not "known inliers" (📖 HB p. 96–98; Ch. 6 §6.3, p. 180)
+- [ ] Loop-edge covariance from the PnP Jacobians, Σ = (JᵀΣ_px⁻¹J)⁻¹ over the inliers, carried
+      to the body frame with the adjoint; replaces the hand-tuned 5 cm / 1.1° (📖 HB §6.2.1,
+      p. 175; §2.1.4–2.1.5, p. 59–61)
+- [ ] After a correction > 10 cm, iterate iSAM2 until converged (or batch LM and re-seed); log
+      iterations and final error (📖 HB §1.7.3, p. 50–51)
+- [ ] Verification: OpenCV USAC (MAGSAC++ / PROSAC ordered by ratio score) and a 3D–3D
+      distance-invariant clique pre-filter before PnP (📖 HB §3.4, p. 98; Example 3.2, p. 82)
+- [ ] Reconcile the docs (DEV_PLAN, theory ch. 08 §6: 4-DoF graph with robust edges) with the
+      code (6-DoF `Pose3`, Gaussian edges): choose, test the tilt pitfall, update the docs
 
 **Verify**
 - [x] BoW: the right place wins (unit test)
@@ -327,6 +404,11 @@ aliasing: repetitive corridors/aisles).
 - [x] `SlamSystem::saveMap / loadMap`, `run_vio --save-map / --load-map`
 - [ ] `save_map` / `load_map` / `reset` ROS services (with the node, M9)
 - [ ] Keyframe culling / map size management (maps are ~50–90 MB per sequence today, M7)
+- [ ] Relocalization agreement tolerance grows with the odometry between the two matches
+      (now fixed 0.3 m / 3°), or relocalization uses the PCM clique from M5 (📖 HB p. 83, fn. 9)
+- [ ] Optional learned features (ONNX SuperPoint + LightGlue) that verify only relocalization and
+      loop candidates, not every frame; measure on MH_04/05, low-light D5 and Jetson (📖 HB §13.2,
+      p. 374–375; §15.3.1.2, p. 434; §7.3.6, p. 207)
 
 **Verify**
 - [x] Save → load round-trip is bit-exact (`test_keyframe_map`)
@@ -369,6 +451,22 @@ aliasing: repetitive corridors/aisles).
       prunes)
 - [ ] Investigate room6's 1.47 % false prunes (vs. ≤ 0.14 % elsewhere)
 - [ ] Use the camera's own depth stream when available (Gemini 335Lg) instead of SGBM
+- [ ] **Experience-based growth**: add keyframes where a mapped area relocalizes weakly (few PnP
+      inliers, slow) even without geometric change, e.g. lighting; link sessions that do not
+      match directly through one that matches both (📖 HB §15.3.1.1, p. 433)
+- [ ] **Memory budget**: count how often each map point is a verification inlier; keep the most
+      useful N per area under `map.max_mb`; report in `lifelong_report.py` (📖 HB §15.3.1.3, p. 434)
+- [ ] Information-aware culling of keyframes and edges (weighted spanning-tree / D-optimality
+      measure) and a per-map health report (algebraic connectivity, weakly connected aisles to
+      revisit) (📖 HB §6.2.2, p. 178; §6.3, p. 181)
+- [ ] Persistence updates only while localization is good (inlier count, covariance); log the
+      suppressed updates. A pose error looks exactly like a change (📖 HB §15.3.3, p. 442)
+- [ ] Offline cleaning on `saveMap`: once poses are final, check each map point against all
+      later views for visibility consistency (📖 HB §15.3.2.1, p. 435–436)
+- [ ] **Map maintenance job** (nightly, offline): robust (GNC) multi-session bundle adjustment,
+      re-check of loop edges, then summarize; `map_doctor` re-solves the saved pose graph from a
+      global initialization (Shonan / chordal) and flags maps that disagree (📖 HB §15.3.1.3,
+      p. 435; Ch. 6 §6.1, p. 150)
 
 **Verify**
 - [x] Filter posterior equals the closed form (theory ch. 09) for random observation sequences
@@ -408,6 +506,20 @@ aliasing: repetitive corridors/aisles).
       Gemini node, M9)
 - [ ] Faster integration (M10): coarser voxels / depth step, or a GPU / hashed-voxel library
 - [ ] Grazing-angle stripes in the grid along distant walls
+- [ ] **Object-level changes**: cluster appeared/disappeared voxels into objects; one persistence
+      state per cluster; prune the cluster's map points together (no "half pallets") (📖 HB
+      §15.3.2.2–15.3.2.3, p. 438–439; §15.3.3, p. 442)
+- [ ] Change detection paused while localization is weak (shared gate with M7) (📖 HB §15.3.3, p. 442)
+- [ ] Mask M4-flagged tracks and segmentation masks out of the depth **before** voxel
+      integration and persistence observation, so a standing worker is not an "appeared"
+      object (📖 HB §5.5.1, p. 146)
+- [ ] Range-dependent sensor model: stereo depth error grows with z², so hit/miss weights fall
+      with distance (📖 HB §7.7, p. 218–219)
+- [ ] Benchmark a projective integrator on hashed voxel blocks (Bonxai / OpenVDB / wavemap)
+      against OctoMap on D13 depth, keeping clamped log-odds and the change state machine
+      (📖 HB §5.4.4.3–5.4.4.4, p. 139–141)
+- [ ] Keyframe-anchored voxel submaps that move rigidly with pose-graph corrections instead of
+      full rebuilds (📖 HB §5.5.2, p. 147)
 
 **Verify**
 - [x] Synthetic: inserted then removed box → appeared then disappeared events (190 / 148, **0
@@ -460,7 +572,9 @@ Default band: **keep only points ≥ 1.83 m (6 ft) above the floor**; configurab
 - [ ] **Moving objects** at any height: M4 machinery (post-solve reprojection/epipolar gating,
       dynamic heat grid, optional person/forklift segmentation masks) also keeps flagged tracks
       out of the map
-- [ ] Optional height-band and semantic class lists: `ignore_classes: [person, forklift, pallet]`
+- [ ] Optional height-band and semantic class lists: `ignore_classes: [person, forklift, pallet]`,
+      applied to the **stored map** only, and only where the class conflicts with the map; the
+      odometry uses masks as soft evidence (M4) (📖 HB §16.3.1, p. 472)
 - [ ] Foxglove: map points coloured kept / below band / dynamic; the band drawn as a plane
 
 **Verify**
@@ -489,6 +603,14 @@ of guessing.
 - [ ] ROS 2: zones loaded with the map, reloadable at runtime (service), published as markers
 - [ ] Interaction with A: zones are absolute (all heights) unless a height range is given;
       above-band points inside a zone, e.g. ceiling over a dock, can stay usable
+- [ ] Per-object change counts (M8 object clusters) feed the zone proposals
+- [ ] Time-dependent zones: change heat map split by hour / weekday (docks and staging change
+      with shifts, FreMEn-style); export a people-flow layer for the Nav2 costmap (📖 HB §15.3.4,
+      p. 445)
+- [ ] Offline labelling aid only: foundation models (SAM-class masks, MASt3R / VGGT) to label
+      pallet areas in D20 as zone ground truth (📖 HB §17.2.3, p. 499; §13.6, p. 394)
+- [ ] Later (L): a light aisle / region layer (3D-scene-graph style) over the 2D grid to name
+      zones and check loop candidates in repetitive aisles (📖 HB §16.4, p. 483–487)
 
 **Verify**
 - [ ] Unit: point-in-polygon with height range, incl. concave polygons and zone edges
@@ -521,6 +643,13 @@ of guessing.
 - [ ] Launch: `gemini_335lg.launch.py` (driver + Kestrel), `bag.launch.py` (replay)
 - [ ] Foxglove layout + RViz config
 - [ ] `slam` compose service (camera → SLAM live)
+- [ ] Honest `Odometry` covariance (from the smoother's marginals) and a health / degeneracy
+      flag on `~/status`, so Nav2 knows when to slow down (📖 HB §11.3.3, p. 325–326)
+- [ ] Calibration-health monitor: trend of the stereo rectified-row residual and a windowed
+      camera–IMU extrinsic estimate with a strong prior, enabled only under enough excitation;
+      alerts, never updates silently (📖 HB §II.2.3, p. 190–191; §11.4.2, p. 329)
+- [ ] Time offset: check Kalibr's t_d on D2 and again through the ROS pipeline (USB / driver
+      stamps); optional online t_d estimation (📖 HB §11.4.3, p. 329–330)
 
 **Verify**
 - [ ] Launch test: node starts, consumes a short bag, publishes all topics
@@ -542,6 +671,17 @@ of guessing.
 - [ ] Parameter sweeps (features, window size, noise inflation) with recorded results
 - [ ] Profiling (perf / tracing) on x86 and Jetson Orin
 - [ ] Regression guard in CI: see "Regression testing" (quick CI regression test)
+- [ ] Metrics beyond ATE in `regression_report.py` (📖 HB §18.8, p. 545–547; §II.3, p. 191–192):
+  - [ ] tracking-time %, relocalization success %, pose repeatability at markers across sessions
+  - [ ] p95 / p99 / max latency histograms; memory growth per hour; Jetson power
+  - [ ] 4-DoF-aligned ATE, RPE at several lengths in % and °/m, drift in % of distance
+  - [ ] place recognition precision-recall / AUC from `analyze_loops.py`; map MB per m²
+  - [ ] report every sequence, including failures; Pareto plots for the parameter sweeps
+- [ ] Latency control: cap iSAM2 relinearization / iterations; thread priorities so mapping and
+      voxels never starve tracking (📖 HB §11.4.1, p. 327; §7.2.4, p. 197)
+- [ ] IMU intrinsic model (scale / misalignment, Kalibr) on D2; compare ATE (📖 HB §11.1.1, p. 306)
+- [ ] Log exposure / gain; slow or locked auto-exposure; affine-brightness KLT option if lighting
+      changes hurt tracking (📖 HB §7.3.1.2, p. 199–200)
 
 **Verify / Exit**
 - [ ] Benchmarks table: EuRoC, TUM-VI (subset), your D-series, next to published baselines
@@ -556,6 +696,40 @@ of guessing.
 - [ ] Per-module tutorial chapters linking theory → code → experiments
 - [ ] "Reproduce our results" walkthrough (EuRoC + one D-series bag)
 - [ ] Exercises with solutions branch
+
+---
+
+## M13 — Ground-robot motion (wheel odometry, standstill, degeneracy)
+
+*Added from the SLAM Handbook review. Handheld and drone benchmarks never show what a warehouse
+robot does all day: drive straight down aisles at constant speed, stop for minutes, and lose
+vision when a forklift passes. Straight constant-velocity motion makes roll/pitch
+indistinguishable from accelerometer bias (📖 HB §11.3.3, Table 11.1).*
+
+**Build**
+- [ ] Subscribe to the robot's wheel odometry (`nav_msgs/Odometry` or joint states);
+      preintegrate the body velocity between keyframes into a relative-pose factor with a
+      propagated covariance (📖 HB §12.4.2.2, p. 352)
+- [ ] Soft planar-motion / no-lateral-slip prior, switchable per robot (📖 HB §11.5, p. 331)
+- [ ] Slip and fault gating: χ² test of the wheel factor against vision + IMU; only add it when
+      the sensor is healthy; robust cost (📖 HB §12.4.3, p. 353; §12.5.2, p. 354–355)
+- [ ] Fallback: wheel + IMU dead reckoning while vision is lost, with the uncertainty growing
+      honestly
+- [ ] Wheel ↔ IMU extrinsics and wheel scale from the M3 calibration data or online with a strong
+      prior
+- [ ] Foxglove: wheel-only vs. fused path, slip flags, degeneracy flag
+
+**Verify**
+- [ ] Synthetic straight-aisle run with constant speed: with wheel factors the attitude/bias
+      ambiguity is resolved; without, the degeneracy flag rises
+- [ ] Synthetic slip (wheels spinning, robot still) is rejected by the gate
+- [ ] Standstill for 5 min: no drift, no marginalization of the last motion (M3 standstill item)
+
+**Data**: **D21** (below), **D18**.
+
+**Exit**
+- [ ] D21: drift < 1 % of distance with vision; with a 10 s vision blackout, < 0.5 m error
+- [ ] No regressions on the handheld benchmarks with wheel odometry disabled
 
 ---
 
@@ -598,7 +772,8 @@ large AprilTags at surveyed positions; they give point checks along the path.
   - [ ] Pair 1: move 2–3 large items (shelves, boxes). Write down exactly what moved, with photos
   - [ ] Pair 2: remove items and add new ones
   - [ ] Pair 3: the same changes at a different time of day (lighting)
-- [ ] **D14** multi-week series: the same route weekly for ≥ 4 weeks while the space naturally changes
+- [ ] **D14** multi-week series: the same route weekly for ≥ 4 weeks while the space naturally
+      changes; surveyed AprilTags mandatory (repeatability metric, M10)
 - [ ] **D15** `change_live`: the camera watches while someone moves objects in view
 
 ### Long-term operation in changing spaces (M12)
@@ -615,6 +790,10 @@ large AprilTags at surveyed positions; they give point checks along the path.
 ### On the robot (M9+)
 - [ ] Measure and record the camera mount (photo + `base_link → camera` measurements)
 - [ ] **D18**: drive the D5/D13 routes on the robot (realistic motion and vibration)
+- [ ] **D21** `aisles_wheels`: robot with wheel encoders recorded alongside: long straight
+      aisles at constant speed, stop-and-go with multi-minute stops, one lens-cover blackout;
+      AprilTags at surveyed positions (M13; 📖 HB §II.3)
+- [ ] Repeat **D2** after ≥ 4 weeks on the robot: does the calibration drift? (📖 HB §II.2.3)
 
 ---
 
@@ -653,5 +832,9 @@ Kestrel v1.0 is declared when **all** of these hold, with the evidence linked fr
 - [ ] **Field**: F1–F6 passed (F7 and F8 documented)
 - [ ] **Real time**: 30 Hz on x86 and Jetson Orin
 - [ ] **Robustness**: no crash in 10 h cumulative field operation
+- [ ] **Beyond ATE** (📖 HB §18.8): tracking ≥ 99 % of the time and relocalization ≥ 95 % on
+      all D-series data; pose repeatability at markers < 5 cm across D14; p99 latency, memory
+      growth and Jetson power documented; every sequence reported, failures included
+- [ ] **Ground robot**: M13 exit met on D21
 - [ ] **Teaching**: every module has its tutorial chapter; the "reproduce our results"
       walkthrough works on a clean machine with only Docker

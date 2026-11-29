@@ -24,6 +24,7 @@ import json
 import os
 import pathlib
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import yaml
 
@@ -52,6 +53,8 @@ def map_summary(path):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--chains', nargs='*', help='chain names (default: all)')
+    parser.add_argument('--jobs', type=int, default=1,
+                        help='chains at a time (sessions within a chain are sequential)')
     args = parser.parse_args()
 
     registry = yaml.safe_load((rr.REPO / 'tools' / 'benchmarks.yaml').read_text())
@@ -63,8 +66,12 @@ def main() -> int:
     now = datetime.datetime.now()
     root = rr.RESULTS.parent / 'lifelong' / f"{now:%Y%m%d_%H%M%S}_{commit}"
 
-    rows = []
-    for chain, sessions in chains.items():
+    def run_chain(item):
+        chain, sessions = item
+        return chain_rows(chain, sessions)
+
+    def chain_rows(chain, sessions):
+        rows = []
         sessions = [s for s in sessions
                     if (rr.DATA / 'datasets' / by_name[s]['dataset'] / 'mav0').is_dir()]
         prev_map, T_gt_map = None, None
@@ -95,6 +102,10 @@ def main() -> int:
             print(f"  map {row.get('map')}, pruned {row['pruned']} of {observed} observed",
                   file=sys.stderr, flush=True)
             prev_map = map_file if map_file.exists() else prev_map
+        return rows
+
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        rows = [r for chain_result in pool.map(run_chain, chains.items()) for r in chain_result]
 
     def f(v, p='{:.3f}'):
         return '–' if v is None else p.format(v)

@@ -340,9 +340,11 @@ aliasing: repetitive corridors/aisles).
 **D12** (kidnapped robot: cover the lens mid-run).
 
 **Exit**
-- [ ] Relocalization succeeds within 5 s on MH_02–05 against an MH_01 map. MH_02: 1.1 s, 3.4 cm
-      cross-session (also from mid-sequence: 1.1 s, 4.0 cm); TUM-VI room1 map → rooms 2–6:
-      1.1–2.6 s, 2.0–2.9 cm. MH_03–05 pending download
+- [ ] Relocalization succeeds within 5 s on MH_02–05 against an MH_01 map. MH_02 1.1 s, MH_03
+      3.9 s ✅; MH_04 / MH_05 34 / 32 s ❌. They face views MH_01 never saw for their first 25 s,
+      and need 8 / 7 s after the first mapped view (`docs/benchmarks.md`). In a chained map
+      (MH_01–03): 5.7 s. TUM-VI room1 → rooms 2–6: 1.1–2.6 s, 2.0–2.9 cm
+- [ ] Faster relocalization in dark / fast scenes (MH_04/05: 7–8 s after the first mapped view)
 - [ ] D11: second session relocalizes and merges; consistency error < 5 cm at revisited markers
 - [ ] D12: recovers from the lens cover and re-merges without manual action
 

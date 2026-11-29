@@ -10,6 +10,7 @@ summarizes accuracy, robustness and timing in one table.
     tools/regression_report.py --update-baseline     # accept the current results as baseline
     tools/regression_report.py --ci                  # quick CI check (short clip, run twice)
     tools/regression_report.py --starts 0 4 8        # average over 3 start frames (decisions)
+    tools/regression_report.py --jobs 8              # 8 runs at a time (many-core machines)
 
 Inputs:
     tools/benchmarks.yaml            sequence registry + regression tolerances
@@ -45,6 +46,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import yaml
 
@@ -240,6 +242,9 @@ def main() -> int:
     parser.add_argument('--no-fail', action='store_true', help='exit 0 even on regressions')
     parser.add_argument('--starts', nargs='*', type=int,
                         help='start frames; each sequence runs once per start, results averaged')
+    parser.add_argument('--jobs', type=int, default=1,
+                        help='runs at a time (each run_vio is mostly single-threaded). Results are '
+                             'identical; timing columns then include the shared load')
     parser.add_argument('--ci', action='store_true',
                         help='quick CI check: ci_sequences, CI baseline, determinism check')
     args = parser.parse_args()
@@ -260,6 +265,31 @@ def main() -> int:
     commit = os.environ.get('KESTREL_COMMIT') or git('rev-parse', '--short', 'HEAD')
     dirty = not os.environ.get('KESTREL_COMMIT') and bool(git('status', '--porcelain'))
     rows, skipped = [], []
+    # 1. Every run (sequence, CI repeat, start frame) is independent: run them `--jobs` at a time.
+    if not args.skip_run:
+        tasks = []
+        for seq in sequences:
+            if not (DATA / 'datasets' / seq['dataset'] / 'mav0').is_dir():
+                continue
+            if args.starts and not args.ci:
+                tasks += [(seq, results / 'starts' / seq['name'] / f's{s}', ['--start-frame', str(s)])
+                          for s in args.starts]
+            else:
+                tasks.append((seq, results / seq['name'], []))
+                if args.ci:
+                    tasks.append((seq, results / (seq['name'] + '_repeat'), []))
+
+        def execute(task):
+            seq, d, extra = task
+            if d.exists():
+                shutil.rmtree(d)
+            print(f"{seq['name']} ({d.name}): running ...", file=sys.stderr, flush=True)
+            run_sequence(seq, d, extra)
+
+        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            list(pool.map(execute, tasks))
+
+    # 2. Score.
     for seq in sequences:
         out_dir = results / seq['name']
         if not (DATA / 'datasets' / seq['dataset'] / 'mav0').is_dir():
@@ -270,21 +300,9 @@ def main() -> int:
             print(f"{seq['name']}: data not found, skipped", file=sys.stderr)
             continue
         repeat_dir = results / (seq['name'] + '_repeat')
-        if not args.skip_run and not (args.starts and not args.ci):
-            print(f"{seq['name']}: running ...", file=sys.stderr, flush=True)
-            for d in (out_dir, repeat_dir) if args.ci else (out_dir,):
-                if d.exists():
-                    shutil.rmtree(d)
-                run_sequence(seq, d)
         if args.starts and not args.ci:
-            runs = []
-            for start in args.starts:
-                d = results / 'starts' / seq['name'] / f's{start}'
-                if not args.skip_run:
-                    if d.exists():
-                        shutil.rmtree(d)
-                    run_sequence(seq, d, ['--start-frame', str(start)])
-                runs.append(score(seq, d))
+            runs = [score(seq, results / 'starts' / seq['name'] / f's{start}')
+                    for start in args.starts]
             rows.append(average_rows(seq, runs))
         else:
             rows.append(score(seq, out_dir))
@@ -308,7 +326,7 @@ def main() -> int:
     now = datetime.datetime.now()
     meta = {'date': now.isoformat(timespec='seconds'), 'commit': commit + ('+dirty' if dirty else ''),
             'machine': machine(), 'skipped': skipped,
-            'starts': args.starts if args.starts and not args.ci else [0]}
+            'starts': args.starts if args.starts and not args.ci else [0], 'jobs': args.jobs}
     header = '| Sequence | Group | ' + ' | '.join(c[1] for c in COLUMNS) + ' |'
     sep = '|' + '---|' * (len(COLUMNS) + 2)
     table = [header, sep]
@@ -324,7 +342,8 @@ def main() -> int:
         '',
         f"Commit `{meta['commit']}` · {m['cpu']} ({m['cores']} cores, {m['arch']}) · "
         f"baseline: `{baseline['commit'] if baseline else 'none'}`"
-        + (f" · averaged over start frames {meta['starts']}" if len(meta['starts']) > 1 else ''),
+        + (f" · averaged over start frames {meta['starts']}" if len(meta['starts']) > 1 else '')
+        + (f" · {args.jobs} parallel runs (timing includes the shared load)" if args.jobs > 1 else ''),
         '',
         '## Results',
         '',

@@ -873,6 +873,15 @@ void LoopCloser::detectLoop(const Record& record, int previous_id) {
 
   // 5. Pose graph.
   const auto loop_noise = loopNoise(loop_cov, T_mb_qb.translation().norm());
+  if (config_.loop_covariance_from_pnp && config_.loop_max_sigma_trans > 0) {
+    LoopEvent probe;
+    setSigmas(&probe, *loop_noise);
+    if (probe.sigma_trans > config_.loop_max_sigma_trans) {
+      KLOG_DEBUG("loop " << best.id << " → " << id << " too uncertain (σ " << probe.sigma_trans
+                         << " m): not used");
+      return;
+    }
+  }
   if (!addLoopConstraint(best.id, id, T_mb_qb, loop_noise)) {
     consistent_count_ = 0;
     return;

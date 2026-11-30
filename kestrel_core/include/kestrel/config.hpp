@@ -174,6 +174,10 @@ struct LoopClosureConfig {
   /// a small scale / calibration error. With 2 %: median |e|/σ 1.53 (a consistent 3-D Gaussian:
   /// 1.54), see docs/benchmarks.md.
   double loop_sigma_per_meter = 0.02;
+  /// A loop whose predicted translation σ exceeds this is not used: it adds little information
+  /// and most imprecise loops are among them (TUM-VI + EuRoC: a 4 cm cap keeps 96 % of the
+  /// correct loops and drops 25 of 30 loops that were off by > 0.2 m; docs/benchmarks.md).
+  double loop_max_sigma_trans = 0.04;
   /// Roll and pitch of every keyframe are held to the VIO's gravity direction (GTSAM
   /// Pose3AttitudeFactor, σ in rad): loops correct position and yaw, the drift VIO has, but do
   /// not tilt the map (a 6-DoF graph did: EuRoC MH_02, 4-DoF ATE SLAM 7.5 cm vs. VIO 5.3 cm).

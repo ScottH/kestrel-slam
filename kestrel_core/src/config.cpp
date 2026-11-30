@@ -263,6 +263,12 @@ void visit(V& v, LoopClosureConfig& c) {
   v.field("odometry_sigma_trans", c.odometry_sigma_trans);
   v.field("loop_sigma_rot", c.loop_sigma_rot);
   v.field("loop_sigma_trans", c.loop_sigma_trans);
+  v.field("loop_covariance_from_pnp", c.loop_covariance_from_pnp);
+  v.field("loop_pixel_sigma", c.loop_pixel_sigma);
+  v.field("loop_disparity_sigma", c.loop_disparity_sigma);
+  v.field("loop_sigma_floor_rot", c.loop_sigma_floor_rot);
+  v.field("loop_sigma_floor_trans", c.loop_sigma_floor_trans);
+  v.field("attitude_sigma", c.attitude_sigma);
   v.field("loop_max_chi2", c.loop_max_chi2);
   v.field("reloc_agreement_m", c.reloc_agreement_m);
   v.field("reloc_agreement_deg", c.reloc_agreement_deg);

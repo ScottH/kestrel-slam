@@ -158,7 +158,21 @@ struct LoopClosureConfig {
   double odometry_sigma_rot = 0.001;    ///< [rad]
   double odometry_sigma_trans = 0.002;  ///< [m]
   double loop_sigma_rot = 0.02;         ///< loop edge noise [rad] (Gaussian, see LoopCloser)
-  double loop_sigma_trans = 0.05;       ///< [m]
+  double loop_sigma_trans = 0.05;       ///< [m] (used when loop_covariance_from_pnp is off)
+  /// Loop / relocalization edge covariance from the PnP solution itself (M10): each inlier adds
+  /// JᵀWJ, W from `loop_pixel_sigma` and the stereo depth uncertainty of its 3D point (grows with
+  /// z²): a loop resting on few or distant points is uncertain, so the χ² check below can see
+  /// that it does not fit. Plus a floor for what the model leaves out (calibration, time offset).
+  bool loop_covariance_from_pnp = true;
+  double loop_pixel_sigma = 1.0;          ///< [px] keypoint noise
+  double loop_disparity_sigma = 0.5;      ///< [px] stereo disparity noise of the 3D points
+  double loop_sigma_floor_rot = 0.002;    ///< [rad] added in quadrature
+  double loop_sigma_floor_trans = 0.005;  ///< [m]
+  /// Roll and pitch of every keyframe are held to the VIO's gravity direction (GTSAM
+  /// Pose3AttitudeFactor, σ in rad): loops correct position and yaw, the drift VIO has, but do
+  /// not tilt the map (a 6-DoF graph did: EuRoC MH_02, 4-DoF ATE SLAM 7.5 cm vs. VIO 5.3 cm).
+  /// 0: off.
+  double attitude_sigma = 0.005;
   /// A loop whose edge still has chi² above this after optimization is removed again
   /// (22.5 = 99.9 % quantile of chi² with 6 degrees of freedom).
   double loop_max_chi2 = 22.5;

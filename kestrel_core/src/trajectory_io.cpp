@@ -31,13 +31,14 @@ void writeTumFile(const std::string& path,
 
 void writeLoops(const std::string& path, const std::vector<LoopEvent>& loops) {
   std::ofstream lf(path);
-  lf << "# t_query t_match x y z qx qy qz qw inliers score\n";
+  lf << "# t_query t_match x y z qx qy qz qw inliers score sigma_trans sigma_rot\n";
   for (const auto& l : loops) {
     const gtsam::Quaternion q = l.T_match_query.rotation().toQuaternion();
     const gtsam::Point3& p = l.T_match_query.translation();
     lf << std::fixed << std::setprecision(9) << l.t_query << ' ' << l.t_match << ' '
        << std::setprecision(6) << p.x() << ' ' << p.y() << ' ' << p.z() << ' ' << q.x() << ' '
-       << q.y() << ' ' << q.z() << ' ' << q.w() << ' ' << l.inliers << ' ' << l.score << '\n';
+       << q.y() << ' ' << q.z() << ' ' << q.w() << ' ' << l.inliers << ' ' << l.score << ' '
+       << l.sigma_trans << ' ' << l.sigma_rot << '\n';
   }
 }
 

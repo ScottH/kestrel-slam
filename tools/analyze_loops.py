@@ -62,9 +62,13 @@ def audit(run_dir):
         dt = float(np.linalg.norm(T_true[:3, 3] - T_meas[:3, 3]))
         R = T_true[:3, :3].T @ T_meas[:3, :3]
         dr = float(np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1))))
-        rows.append({'t': float(l[0]), 'translation_error_m': dt, 'rotation_error_deg': dr,
-                     'inliers': int(l[9]), 'score': float(l[10]),
-                     'distance_m': float(np.linalg.norm(T_true[:3, 3]))})
+        row = {'t': float(l[0]), 'translation_error_m': dt, 'rotation_error_deg': dr,
+               'inliers': int(l[9]), 'score': float(l[10]),
+               'distance_m': float(np.linalg.norm(T_true[:3, 3]))}
+        if len(l) > 12 and l[11] > 0:  # predicted 1σ (per axis) of the loop edge
+            row['sigma_trans_m'] = float(l[11])
+            row['normalized_translation'] = dt / float(l[11])
+        rows.append(row)
     wrong = [r for r in rows if r['translation_error_m'] > WRONG_TRANSLATION_M
              or r['rotation_error_deg'] > WRONG_ROTATION_DEG]
     te = [r['translation_error_m'] for r in rows] or [float('nan')]
@@ -75,9 +79,23 @@ def audit(run_dir):
         'translation_error_median_m': round(float(np.median(te)), 4),
         'translation_error_p90_m': round(float(np.percentile(te, 90)), 4),
         'rotation_error_median_deg': round(float(np.median(re)), 3),
+        # Consistency of the predicted loop covariance. |e| / σ of a 3-D Gaussian error with
+        # per-axis σ is χ-distributed with 3 dof: median ≈ 1.54, 99 % below ≈ 3.37.
+        'loops_within_3sigma': within(rows),
+        'normalized_error_median': median_normalized(rows),
         'rows': rows,
         'wrong_rows': wrong,
     }
+
+
+def within(rows):
+    v = [r['normalized_translation'] for r in rows if 'normalized_translation' in r]
+    return round(float(np.mean(np.array(v) < 3.37)), 3) if v else None
+
+
+def median_normalized(rows):
+    v = [r['normalized_translation'] for r in rows if 'normalized_translation' in r]
+    return round(float(np.median(v)), 2) if v else None
 
 
 def main() -> int:
@@ -91,6 +109,10 @@ def main() -> int:
     print(f"translation error: median {result['translation_error_median_m']:.3f} m, "
           f"90% {result['translation_error_p90_m']:.3f} m")
     print(f"rotation error:    median {result['rotation_error_median_deg']:.2f} deg")
+    if result.get('loops_within_3sigma') is not None:
+        print(f"predicted covariance: {100 * result['loops_within_3sigma']:.0f} % of loops within "
+              f"3.37 σ, median |e|/σ {result['normalized_error_median']:.2f} "
+              f"(consistent: ~99 %, ~1.54)")
     print(f"{result['wrong']} loops off by > {WRONG_TRANSLATION_M} m or > {WRONG_ROTATION_DEG} deg "
           f"(likely wrong):")
     for r in result['wrong_rows'][:15]:

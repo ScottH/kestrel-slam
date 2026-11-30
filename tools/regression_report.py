@@ -99,6 +99,7 @@ METRIC_COLUMNS = [
     ('loop_recall', 'Loop recall', '{:.2f}', False),
     ('loop_episode_recall', 'Revisits found', '{:.2f}', False),
     ('loop_error_median_m', 'Loop error [m]', '{:.3f}', True),
+    ('loop_within_3sigma', 'Loops within 3σ', '{:.2f}', False),
     ('frame_ms_p99', 'ms p99', '{:.0f}', True),
     ('frame_ms_max', 'ms max', '{:.0f}', True),
     ('rss_peak_mb', 'Peak RAM [MB]', '{:.0f}', True),

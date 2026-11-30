@@ -169,6 +169,7 @@ def run_metrics(run_dir):
     loops = audit(run_dir)
     if loops and loops['checked']:
         m['loop_precision'] = 1.0 - loops['wrong'] / loops['checked']
+        m['loop_within_3sigma'] = loops.get('loops_within_3sigma')
         good = [r for r in loops['rows'] if r not in loops['wrong_rows']]
         m['loop_error_median_m'] = float(np.median([r['translation_error_m'] for r in good])) \
             if good else None

@@ -1,0 +1,38 @@
+# QoS overrides for `ros2 bag play` in bag.launch.py (--qos-profile-overrides-path).
+#
+# Why: a reliable publisher keeps only `depth` unacknowledged messages. With the player's default
+# (a short history) a subscriber that is starved for ~50 ms — the node on a loaded machine —
+# loses 200 Hz IMU samples: the publisher overwrites them before they are delivered. A replay
+# then differs from run_vio for reasons that are not the algorithm's (found: 8 of 7989 IMU samples
+# lost at load 90 on a 20-thread machine, and a flaky CI replay check). Deep histories make the
+# player hold every message until the node has it.
+/camera/gyro_accel/sample:
+  history: keep_last
+  depth: 4000
+  reliability: reliable
+  durability: volatile
+/camera/left_ir/image_raw:
+  history: keep_last
+  depth: 200
+  reliability: reliable
+  durability: volatile
+/camera/right_ir/image_raw:
+  history: keep_last
+  depth: 200
+  reliability: reliable
+  durability: volatile
+/camera/left_ir/camera_info:
+  history: keep_last
+  depth: 200
+  reliability: reliable
+  durability: volatile
+/camera/right_ir/camera_info:
+  history: keep_last
+  depth: 200
+  reliability: reliable
+  durability: volatile
+/camera/left_ir/metadata:
+  history: keep_last
+  depth: 200
+  reliability: reliable
+  durability: volatile

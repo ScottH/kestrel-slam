@@ -684,12 +684,21 @@ of guessing.
 - [ ] Parameter sweeps (features, window size, noise inflation) with recorded results
 - [ ] Profiling (perf / tracing) on x86 and Jetson Orin
 - [ ] Regression guard in CI: see "Regression testing" (quick CI regression test)
-- [ ] Metrics beyond ATE in `regression_report.py` (📖 HB §18.8, p. 545–547; §II.3, p. 191–192):
-  - [ ] tracking-time %, relocalization success %, pose repeatability at markers across sessions
-  - [ ] p95 / p99 / max latency histograms; memory growth per hour; Jetson power
-  - [ ] 4-DoF-aligned ATE, RPE at several lengths in % and °/m, drift in % of distance
-  - [ ] place recognition precision-recall / AUC from `analyze_loops.py`; map MB per m²
-  - [ ] report every sequence, including failures; Pareto plots for the parameter sweeps
+- [ ] Metrics beyond ATE in `regression_report.py` (📖 HB §18.8, p. 545–547; §II.3, p. 191–192;
+      `tools/metrics.py`, results in `docs/benchmarks.md`):
+  - [x] tracking-time %, time to first estimate
+  - [ ] relocalization success %, pose repeatability at markers across sessions
+  - [x] p99 / max frame time; peak memory and memory growth per minute
+  - [ ] Jetson power
+  - [x] 4-DoF-aligned ATE, RPE at 1 / 5 / 10 m in % and °/m
+  - [x] loop precision, recall vs. ground-truth revisits, revisits found, F1, loop error
+  - [ ] place recognition PR curve / AUC over candidates (needs rejected candidates logged);
+        map MB per m²
+  - [x] report every sequence, including failures (failed runs are rows)
+  - [ ] Pareto plots for the parameter sweeps
+- [ ] **Found by the new metrics**: voxel rebuild stalls of up to 67 s; memory growth up to
+      840 MB/min (voxel change tracking ~75 %); 6-DoF pose graph tilts MH_02 (4-DoF ATE SLAM
+      7.5 cm vs. VIO 5.3 cm); returns to a place without any loop on 4 of 12 sequences
 - [ ] Latency control: cap iSAM2 relinearization / iterations; thread priorities so mapping and
       voxels never starve tracking (📖 HB §11.4.1, p. 327; §7.2.4, p. 197)
 - [ ] IMU intrinsic model (scale / misalignment, Kalibr) on D2; compare ATE (📖 HB §11.1.1, p. 306)

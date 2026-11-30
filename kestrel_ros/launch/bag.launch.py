@@ -16,6 +16,7 @@
 import os
 import sys
 
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess, RegisterEventHandler,
                             TimerAction)
@@ -50,7 +51,12 @@ def generate_launch_description() -> LaunchDescription:
         cmd=['ros2', 'bag', 'play', LaunchConfiguration('bag'), '--clock', '100',
              '--rate', LaunchConfiguration('rate'), '--disable-keyboard-controls',
              # Never drop: the node subscribes reliably with deep queues.
-             '--read-ahead-queue-size', '2000'],
+             '--read-ahead-queue-size', '2000',
+             # Deep reliable histories: no message lost when the node is briefly starved
+             # (config/replay_qos.yaml explains).
+             '--qos-profile-overrides-path',
+             os.path.join(get_package_share_directory('kestrel_ros'), 'config',
+                          'replay_qos.yaml')],
         output='screen')
     return LaunchDescription(args + [
         node, common.foxglove_bridge(),

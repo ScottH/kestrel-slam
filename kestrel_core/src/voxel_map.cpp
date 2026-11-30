@@ -14,6 +14,7 @@
 #include <map>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace kestrel {
 namespace {
@@ -33,6 +34,7 @@ struct VoxelMap::Track {
   int scans = 0;                                                 ///< scans the candidate has held
   double changed_at = -std::numeric_limits<double>::infinity();  ///< last confirmed transition
   double pending_since = -1.0;  ///< ≥ 0: confirmed free, "disappeared" not reported yet
+  double touched = 0.0;         ///< last scan that touched it
 };
 
 struct VoxelMap::Tracks {
@@ -79,16 +81,69 @@ std::vector<cv::Point3f> VoxelMap::cloudFromDisparity(const cv::Mat& disparity,
   return out;
 }
 
+std::vector<cv::Point3f> VoxelMap::reduceCloud(const std::vector<cv::Point3f>& points,
+                                               double cell) {
+  std::unordered_set<int64_t> seen;
+  seen.reserve(points.size());
+  std::vector<cv::Point3f> out;
+  out.reserve(points.size() / 2);
+  const double inv = 1.0 / cell;
+  for (const auto& p : points) {
+    // 21 bits per axis: ±1 M cells, far beyond any depth range at centimetre cells.
+    const auto q = [inv](float v) {
+      return static_cast<int64_t>(std::floor(v * inv)) & ((int64_t{1} << 21) - 1);
+    };
+    const int64_t key = (q(p.x) << 42) | (q(p.y) << 21) | q(p.z);
+    if (seen.insert(key).second) out.push_back(p);
+  }
+  return out;
+}
+
 std::vector<ChangeEvent> VoxelMap::integrate(double t, const gtsam::Pose3& T_map_cam,
                                              const std::vector<cv::Point3f>& points_cam,
                                              int scan_id) {
   const auto t0 = std::chrono::steady_clock::now();
-  auto events = apply(t, T_map_cam, points_cam, true);
-  if (scan_id >= 0) scans_.push_back({scan_id, T_map_cam, points_cam});
+  auto reduced = reduceCloud(points_cam, 0.5 * config_.voxel_size_m);
+  auto events = apply(t, T_map_cam, reduced, true);
+  timing_.points = points_cam.size();
+  const auto t1 = std::chrono::steady_clock::now();
+  if (++scans_since_maintenance_ >= 10) {
+    maintain();
+    // Exploration state seen too rarely to confirm (a voxel crossed by one or two rays at the
+    // edge of the view) would stay forever: after 30 s untouched it is dropped, and the voxel's
+    // class stands. Only UNKNOWN → x tracks: real changes are few and keep theirs.
+    auto& tracks = tracks_->map;
+    for (auto it = tracks.begin(); it != tracks.end();) {
+      const bool stale = it->second.state == kUnknown && it->second.pending_since < 0 &&
+                         t - it->second.touched > 30.0;
+      it = stale ? tracks.erase(it) : std::next(it);
+    }
+  }
+  timing_.maintenance_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+  if (scan_id >= 0) scans_.push_back({scan_id, T_map_cam, std::move(reduced)});
   last_ms_ =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   return events;
 }
+
+void VoxelMap::maintain() {
+  tree_->updateInnerOccupancy();
+  tree_->prune();
+  scans_since_maintenance_ = 0;
+}
+
+std::size_t VoxelMap::trackedVoxels() const { return tracks_->map.size(); }
+
+std::size_t VoxelMap::storedPoints() const {
+  std::size_t n = 0;
+  for (const auto& s : scans_) n += s.points.size();
+  return n;
+}
+
+std::size_t VoxelMap::treeNodes() const { return tree_->size(); }
+
+std::size_t VoxelMap::treeBytes() const { return tree_->memoryUsage(); }
 
 std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam,
                                          const std::vector<cv::Point3f>& points_cam, bool events) {
@@ -113,6 +168,7 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
   //    where it ends and "confirms" them free; seen head-on later they "appear" — a false change.
   //  * Beyond max_integration_range_m a ray only clears space up to the limit (stereo depth error
   //    grows with z²) and inserts no endpoint.
+  const auto t_start = std::chrono::steady_clock::now();
   constexpr double kFreeMarginVoxels = 2.0;
   const double res = config_.voxel_size_m, max_range = config_.max_integration_range_m;
   octomap::KeySet endpoints, free_cells, occupied_cells;
@@ -136,9 +192,13 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
     }
   }
   for (const auto& key : occupied_cells) free_cells.erase(key);  // a hit wins over a pass
+  timing_.endpoints = endpoints.size();
+  timing_.free_cells = free_cells.size();
+  const auto t_rays = std::chrono::steady_clock::now();
 
-  // Remember the confirmed state of voxels seen for the first time BEFORE this scan changes them
-  // (from a loaded map this is the previous session's state, so its changes are detected too).
+  // The class of every touched voxel BEFORE this scan changes it. A voxel without change state
+  // ("track") is steady: its confirmed state is its class (from a loaded map: the previous
+  // session's, so changes across sessions are detected too).
   const double l_occ = logit(config_.voxel_occupied_threshold);
   const double l_free = logit(config_.voxel_free_threshold);
   auto classify = [&](const octomap::OcTreeKey& key) {
@@ -148,27 +208,43 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
     return l > l_occ ? kOccupied : (l < l_free ? kFree : kUnknown);
   };
   auto& tracks = tracks_->map;
+  std::vector<std::pair<octomap::OcTreeKey, State>> touched;
+  touched.reserve(free_cells.size() + occupied_cells.size());
   for (const auto* set : {&free_cells, &occupied_cells}) {
     for (const auto& key : *set) {
-      if (tracks.find(key) == tracks.end()) {
-        Track tr;
-        tr.state = tr.candidate = classify(key);
-        tracks.emplace(key, tr);
-      }
+      touched.emplace_back(key, tracks.count(key) ? kUnknown : classify(key));
     }
   }
+  // Inner nodes are refreshed every few scans (maintain()), not here: leaves hold the values all
+  // queries use, and the refresh walks the whole tree, so per scan it grew with the map.
   for (const auto& key : free_cells) tree_->updateNode(key, false, true);
   for (const auto& key : occupied_cells) tree_->updateNode(key, true, true);
-  tree_->updateInnerOccupancy();
+  const auto t_update = std::chrono::steady_clock::now();
 
   // Hysteresis + dwell on every voxel this scan touched.
   std::vector<ChangeEvent> out;
-  for (const auto* set : {&free_cells, &occupied_cells}) {
-    for (const auto& key : *set) {
-      Track& tr = tracks[key];
+  std::vector<octomap::OcTreeKey> settled;
+  for (const auto& [key, before] : touched) {
+    {
+      auto found = tracks.find(key);
       const State now = classify(key);
+      if (found == tracks.end()) {
+        if (now == before) continue;  // steady: nothing to track
+        // Its class changes: from now on it needs state; the confirmed state is the class it had.
+        Track tr;
+        tr.state = tr.candidate = before;
+        found = tracks.emplace(key, tr).first;
+      }
+      Track& tr = found->second;
+      tr.touched = t;
       if (now == kUnknown || now == tr.state) {
         tr.candidate = tr.state;  // back in (or never left) the confirmed state's band
+        // Steady again: drop the state once the octree's class says the same thing. Occupied
+        // voxels keep it 30 s, until they count as an ESTABLISHED surface (nearSurface()).
+        if (now == tr.state && tr.pending_since < 0 &&
+            (tr.state != kOccupied || t - tr.changed_at > 30.0)) {
+          settled.push_back(key);
+        }
         continue;
       }
       if (now != tr.candidate) {
@@ -197,11 +273,17 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
       if (now == kOccupied) tr.pending_since = -1.0;
     }
   }
+  for (const auto& key : settled) tracks.erase(key);
   // Disappeared: only once no occupied voxel is left within the neighbourhood. A removed object
   // empties it within seconds; a surface that just jitters never does (and expires).
   if (events) {
     for (auto it = pending_.begin(); it != pending_.end();) {
-      Track& tr = tracks[*it];
+      const auto found = tracks.find(*it);
+      if (found == tracks.end()) {
+        it = pending_.erase(it);
+        continue;
+      }
+      Track& tr = found->second;
       if (tr.pending_since < 0 || tr.state != kFree || t - tr.pending_since > 30.0) {
         tr.pending_since = -1.0;
         it = pending_.erase(it);
@@ -217,10 +299,15 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
     }
     for (const auto* set : {&free_cells, &occupied_cells}) {
       for (const auto& key : *set) {
-        if (tracks[key].pending_since == t) pending_.insert(key);
+        const auto it = tracks.find(key);
+        if (it != tracks.end() && it->second.pending_since == t) pending_.insert(key);
       }
     }
   }
+  const auto t_end = std::chrono::steady_clock::now();
+  timing_.rays_ms = std::chrono::duration<double, std::milli>(t_rays - t_start).count();
+  timing_.update_ms = std::chrono::duration<double, std::milli>(t_update - t_rays).count();
+  timing_.changes_ms = std::chrono::duration<double, std::milli>(t_end - t_update).count();
   return out;
 }
 
@@ -239,7 +326,13 @@ bool VoxelMap::nearSurface(const octomap::OcTreeKey& key, double t, bool establi
         k[1] = static_cast<octomap::key_type>(k[1] + dy);
         k[2] = static_cast<octomap::key_type>(k[2] + dz);
         const auto it = tracks.find(k);
-        if (it == tracks.end() || it->second.state != kOccupied) continue;
+        if (it == tracks.end()) {
+          // Untracked: steady, its state is the octree's class; occupied ones are established.
+          const octomap::OcTreeNode* node = tree_->search(k);
+          if (node && node->getLogOdds() > logit(config_.voxel_occupied_threshold)) return true;
+          continue;
+        }
+        if (it->second.state != kOccupied) continue;
         if (!established || t - it->second.changed_at > 30.0) return true;
       }
     }
@@ -269,16 +362,11 @@ void VoxelMap::rebuild(const std::vector<std::pair<int, gtsam::Pose3>>& poses) {
     if (it != now.end()) s.T_map_cam = it->second;
     apply(0.0, s.T_map_cam, s.points, false);
   }
-  // Confirmed states = what the rebuilt map says (no events: nothing changed in the world).
-  const double l_occ = logit(config_.voxel_occupied_threshold);
-  const double l_free = logit(config_.voxel_free_threshold);
-  for (auto& [key, tr] : tracks_->map) {
-    const octomap::OcTreeNode* n = tree_->search(key);
-    const double l = n ? n->getLogOdds() : 0.0;
-    tr.state = tr.candidate = l > l_occ ? kOccupied : (l < l_free ? kFree : kUnknown);
-    tr.scans = 0;
-  }
+  // Confirmed states = what the rebuilt map says (no events: nothing changed in the world), i.e.
+  // every voxel is steady: no change state at all.
+  tracks_->map.clear();
   pending_.clear();
+  maintain();
 }
 
 std::vector<gtsam::Point3> VoxelMap::occupiedVoxels() const {
@@ -369,6 +457,7 @@ OccupancyGrid2D VoxelMap::projectGrid() const {
 }
 
 void VoxelMap::save(const std::string& path) const {
+  tree_->updateInnerOccupancy();  // inner nodes are refreshed lazily (maintain())
   if (!tree_->write(path)) throw std::runtime_error("cannot write voxel map '" + path + "'");
 }
 

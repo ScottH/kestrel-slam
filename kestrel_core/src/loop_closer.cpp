@@ -653,6 +653,7 @@ void LoopCloser::updateVoxels(int id, const std::function<cv::Mat()>& disparity)
     const auto events =
         voxels_->integrate(q.t, T_map_body * rig_->bodyToRectifiedLeft(), cloud, id);
     events_.insert(events_.end(), events.begin(), events.end());
+    integration_ms_.push_back(voxels_->lastIntegrationMs());
   }
   maybeRebuildVoxels(q.t, false);
 }
@@ -678,6 +679,7 @@ void LoopCloser::maybeRebuildVoxels(double t, bool force) {
   const auto t0 = std::chrono::steady_clock::now();
   voxels_->rebuild(poses);
   ++rebuilds_;
+  last_rebuild_s_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   KLOG_INFO("voxel map rebuilt ("
             << voxels_->scans() << " scans, correction up to " << dt << " m) in "
             << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()
@@ -701,6 +703,12 @@ LoopCloser::VoxelSnapshot LoopCloser::voxelSnapshot() {
   s.appeared = voxels_->appeared();
   s.disappeared = voxels_->disappeared();
   s.rebuilds = rebuilds_;
+  s.timing = voxels_->lastTiming();
+  s.tracked_voxels = voxels_->trackedVoxels();
+  s.stored_points = voxels_->storedPoints();
+  s.tree_bytes = voxels_->treeBytes();
+  s.last_rebuild_s = last_rebuild_s_;
+  s.integration_history_ms = integration_ms_;
   return s;
 }
 

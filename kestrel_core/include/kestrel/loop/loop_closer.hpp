@@ -161,6 +161,10 @@ class LoopCloser {
     double voxel_size = 0.05, integration_ms = 0.0;
     std::size_t scans = 0;
     int appeared = 0, disappeared = 0, rebuilds = 0;
+    VoxelMap::Timing timing;  ///< of the last integration
+    std::size_t tracked_voxels = 0, stored_points = 0, tree_bytes = 0;
+    double last_rebuild_s = 0.0;
+    std::vector<double> integration_history_ms;  ///< every integration so far
   };
   bool hasVoxels() const { return voxels_ != nullptr; }
   /// Current voxel map, grid and the change events since the last call (thread-safe).
@@ -224,6 +228,8 @@ class LoopCloser {
   mutable std::mutex voxel_mutex_;  ///< guards voxels_, events_, rebuilds_
   std::vector<ChangeEvent> events_;
   int rebuilds_ = 0;
+  double last_rebuild_s_ = 0.0;
+  std::vector<double> integration_ms_;  ///< guarded by voxel_mutex_
   double last_voxel_t_ = -1e18, last_rebuild_check_t_ = -1e18, last_points_t_ = -1e18;
   std::vector<MapPoint> map_points_;  ///< guarded by state_mutex_
   std::unique_ptr<PlaceRecognizer> recognizer_;

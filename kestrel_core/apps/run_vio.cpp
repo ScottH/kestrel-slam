@@ -414,7 +414,13 @@ int main(int argc, char** argv) {
         << ", \"disappeared\": " << voxels.disappeared << ", \"rebuilds\": " << voxels.rebuilds
         << ", \"grid_cells\": " << voxels.grid.cells.size()
         << ", \"floor_z\": " << voxels.grid.floor_z
-        << ", \"last_integration_ms\": " << voxels.integration_ms << "}"
+        << ", \"last_integration_ms\": " << voxels.integration_ms
+        << ", \"tracked_voxels\": " << voxels.tracked_voxels
+        << ", \"stored_points\": " << voxels.stored_points
+        << ", \"tree_mb\": " << voxels.tree_bytes / 1e6
+        << ", \"last_rebuild_s\": " << voxels.last_rebuild_s
+        << ", \"integration_ms_median\": " << percentile(voxels.integration_history_ms, 0.5)
+        << ", \"integration_ms_p95\": " << percentile(voxels.integration_history_ms, 0.95) << "}"
         << ",\n  \"persistence\": {\"keyframe_pairs\": " << ps.keyframes_checked
         << ", \"detected\": " << ps.detected << ", \"missed\": " << ps.missed
         << ", \"seen_through\": " << ps.seen_through << ", \"occluded\": " << ps.occluded

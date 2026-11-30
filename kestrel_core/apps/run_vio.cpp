@@ -39,6 +39,9 @@
 //   <output_dir>/changes.txt       every confirmed change: t x y z appeared(1)/disappeared(0)
 // Score with:  tools/evaluate.py <output_dir>
 
+#include <sys/resource.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -60,9 +63,6 @@
 #include "kestrel/common/logging.hpp"
 #include "kestrel/config.hpp"
 #include "kestrel/eval/dynamic_overlay.hpp"
-#include <sys/resource.h>
-#include <unistd.h>
-
 #include "kestrel/io/euroc.hpp"
 #include "kestrel/io/trajectory_io.hpp"
 #include "kestrel/slam_system.hpp"
@@ -437,7 +437,8 @@ int main(int argc, char** argv) {
     // Machine-readable run statistics (tools/regression_report.py reads these).
     // Growth over the second half of the run (the first half includes start-up allocations).
     std::vector<std::pair<double, double>> late(
-        rss_samples.begin() + static_cast<std::ptrdiff_t>(rss_samples.size() / 2), rss_samples.end());
+        rss_samples.begin() + static_cast<std::ptrdiff_t>(rss_samples.size() / 2),
+        rss_samples.end());
     const double rss_growth_mb_per_min = slope(late) * 60.0;
     std::ofstream(out_dir / "run_stats.json")
         << "{\n  \"frames\": " << n << ",\n  \"keyframes\": " << keyframes
@@ -451,8 +452,7 @@ int main(int argc, char** argv) {
         << ",\n  \"solve_ms_median\": " << percentile(solve_ms, 0.5)
         << ",\n  \"solve_ms_p95\": " << percentile(solve_ms, 0.95)
         << ",\n  \"solve_ms_p99\": " << percentile(solve_ms, 0.99)
-        << ",\n  \"rss_peak_mb\": " << peakResidentMb()
-        << ",\n  \"rss_end_mb\": " << residentMb()
+        << ",\n  \"rss_peak_mb\": " << peakResidentMb() << ",\n  \"rss_end_mb\": " << residentMb()
         << ",\n  \"rss_growth_mb_per_min\": " << rss_growth_mb_per_min
         << ",\n  \"first_estimate_after_s\": "
         << (first_estimate_t < 0 ? -1.0 : first_estimate_t - t_first)

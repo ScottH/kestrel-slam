@@ -134,10 +134,14 @@ class VoxelMap {
   int disappeared() const { return disappeared_; }
 
  private:
+  /// A stored scan for rebuild(): points in millimetres (int16, ±32 m; farther points keep
+  /// their direction at 32 m, which is all free-space clearing beyond the range limit needs).
+  /// Half the memory of floats, ~1 mm quantization against centimetre voxels.
   struct Scan {
     int id;
     gtsam::Pose3 T_map_cam;
-    std::vector<cv::Point3f> points;
+    std::vector<cv::Vec3s> points_mm;
+    std::vector<cv::Point3f> points() const;
   };
   std::vector<ChangeEvent> apply(double t, const gtsam::Pose3& T_map_cam,
                                  const std::vector<cv::Point3f>& points, bool events);

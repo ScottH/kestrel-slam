@@ -305,17 +305,23 @@ TEST(VoxelMap, ChangeStateStaysSmallInAStaticScene) {
   // should hold change state at the end, and the stored scans are reduced.
   MappingConfig config;
   VoxelMap map(config);
-  std::size_t raw = 0;
-  for (int i = 0; i < 120; ++i) {
+  std::size_t raw = 0, tracked_mid = 0, free_cells = 0;
+  for (int i = 0; i < 240; ++i) {
     const double x = -0.4 + 0.8 * std::abs(std::sin(i * 0.1));
     const auto pts = scan(cameraAt(x), false, 212, 120);
     raw += pts.size();
     map.integrate(i * 0.5, cameraAt(x), pts, i);
+    if (i == 119) tracked_mid = map.trackedVoxels();
+    free_cells = map.lastTiming().free_cells;
   }
-  std::printf("[memory] tree %zu nodes (%.1f MB), %zu voxels with change state, stored points "
-              "%zu of %zu\n", map.treeNodes(), map.treeBytes() / 1e6, map.trackedVoxels(),
-              map.storedPoints(), raw);
-  EXPECT_LT(map.trackedVoxels(), map.treeNodes() / 20);
+  std::printf("[memory] after 2 / 4 min: %zu / %zu voxels with change state (each scan touches "
+              "%zu); tree %zu nodes (%.1f MB); stored points %zu of %zu\n",
+              tracked_mid, map.trackedVoxels(), free_cells, map.treeNodes(),
+              map.treeBytes() / 1e6, map.storedPoints(), raw);
+  // Bounded: no growth with time in a static scene, and a small fraction of what one scan
+  // touches (the old bookkeeping held every voxel ever touched).
+  EXPECT_LT(map.trackedVoxels(), 1.3 * tracked_mid + 100);
+  EXPECT_LT(map.trackedVoxels(), free_cells / 10);
   EXPECT_LT(map.storedPoints(), raw);
 }
 

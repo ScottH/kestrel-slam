@@ -121,10 +121,29 @@ std::vector<ChangeEvent> VoxelMap::integrate(double t, const gtsam::Pose3& T_map
   }
   timing_.maintenance_ms =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
-  if (scan_id >= 0) scans_.push_back({scan_id, T_map_cam, std::move(reduced)});
+  if (scan_id >= 0) {
+    Scan s{scan_id, T_map_cam, {}};
+    s.points_mm.reserve(reduced.size());
+    for (const auto& p : reduced) {
+      // Scale points beyond ±32 m back along their ray (direction preserved).
+      const float m = std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+      const float k = m > 32.0f ? 32.0f / m : 1.0f;
+      s.points_mm.emplace_back(static_cast<int16_t>(std::lround(p.x * k * 1000.0f)),
+                               static_cast<int16_t>(std::lround(p.y * k * 1000.0f)),
+                               static_cast<int16_t>(std::lround(p.z * k * 1000.0f)));
+    }
+    scans_.push_back(std::move(s));
+  }
   last_ms_ =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   return events;
+}
+
+std::vector<cv::Point3f> VoxelMap::Scan::points() const {
+  std::vector<cv::Point3f> out;
+  out.reserve(points_mm.size());
+  for (const auto& p : points_mm) out.emplace_back(p[0] * 1e-3f, p[1] * 1e-3f, p[2] * 1e-3f);
+  return out;
 }
 
 void VoxelMap::maintain() {
@@ -137,7 +156,7 @@ std::size_t VoxelMap::trackedVoxels() const { return tracks_->map.size(); }
 
 std::size_t VoxelMap::storedPoints() const {
   std::size_t n = 0;
-  for (const auto& s : scans_) n += s.points.size();
+  for (const auto& s : scans_) n += s.points_mm.size();
   return n;
 }
 
@@ -201,33 +220,55 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
   // session's, so changes across sessions are detected too).
   const double l_occ = logit(config_.voxel_occupied_threshold);
   const double l_free = logit(config_.voxel_free_threshold);
-  auto classify = [&](const octomap::OcTreeKey& key) {
-    const octomap::OcTreeNode* n = tree_->search(key);
-    if (!n) return kUnknown;
-    const double l = n->getLogOdds();
-    return l > l_occ ? kOccupied : (l < l_free ? kFree : kUnknown);
-  };
   auto& tracks = tracks_->map;
-  std::vector<std::pair<octomap::OcTreeKey, State>> touched;
+  auto classOf = [&](double l) { return l > l_occ ? kOccupied : (l < l_free ? kFree : kUnknown); };
+  // One descent per voxel: find its LEAF (full depth), read the class it had, update it in place
+  // with OctoMap's own clamped update, read the class it has now. A voxel that is new, or inside
+  // a pruned block, goes through updateNode(), which creates / expands the nodes. (Three tree
+  // walks per voxel before: classify, update, classify; ~166 k free voxels per scan.) Inner nodes
+  // are refreshed every few scans (maintain()), not here: all queries read leaves, and the
+  // refresh walks the whole tree, so per scan it grew with the map.
+  const unsigned depth = tree_->getTreeDepth();
+  auto leaf = [&](const octomap::OcTreeKey& key) -> octomap::OcTreeNode* {
+    octomap::OcTreeNode* node = tree_->getRoot();
+    for (int d = static_cast<int>(depth) - 1; node && d >= 0; --d) {
+      const unsigned child = octomap::computeChildIdx(key, d);
+      if (!tree_->nodeChildExists(node, child)) return nullptr;  // new, or a pruned block
+      node = tree_->getNodeChild(node, child);
+    }
+    return node;
+  };
+  const float l_hit = tree_->getProbHitLog(), l_miss = tree_->getProbMissLog();
+  struct Touch {
+    octomap::OcTreeKey key;
+    State before, now;
+  };
+  std::vector<Touch> touched;
   touched.reserve(free_cells.size() + occupied_cells.size());
   for (const auto* set : {&free_cells, &occupied_cells}) {
+    const bool hit = set == &occupied_cells;
     for (const auto& key : *set) {
-      touched.emplace_back(key, tracks.count(key) ? kUnknown : classify(key));
+      octomap::OcTreeNode* node = leaf(key);
+      State before;
+      if (node) {
+        before = classOf(node->getLogOdds());
+        tree_->updateNodeLogOdds(node, hit ? l_hit : l_miss);  // clamped
+      } else {
+        const octomap::OcTreeNode* old = tree_->search(key);  // a pruned block, or nothing
+        before = old ? classOf(old->getLogOdds()) : kUnknown;
+        node = tree_->updateNode(key, hit, true);
+      }
+      touched.push_back({key, before, classOf(node->getLogOdds())});
     }
   }
-  // Inner nodes are refreshed every few scans (maintain()), not here: leaves hold the values all
-  // queries use, and the refresh walks the whole tree, so per scan it grew with the map.
-  for (const auto& key : free_cells) tree_->updateNode(key, false, true);
-  for (const auto& key : occupied_cells) tree_->updateNode(key, true, true);
   const auto t_update = std::chrono::steady_clock::now();
 
   // Hysteresis + dwell on every voxel this scan touched.
   std::vector<ChangeEvent> out;
   std::vector<octomap::OcTreeKey> settled;
-  for (const auto& [key, before] : touched) {
+  for (const auto& [key, before, now] : touched) {
     {
       auto found = tracks.find(key);
-      const State now = classify(key);
       if (found == tracks.end()) {
         if (now == before) continue;  // steady: nothing to track
         // Its class changes: from now on it needs state; the confirmed state is the class it had.
@@ -360,7 +401,7 @@ void VoxelMap::rebuild(const std::vector<std::pair<int, gtsam::Pose3>>& poses) {
   for (auto& s : scans_) {
     const auto it = now.find(s.id);
     if (it != now.end()) s.T_map_cam = it->second;
-    apply(0.0, s.T_map_cam, s.points, false);
+    apply(0.0, s.T_map_cam, s.points(), false);
   }
   // Confirmed states = what the rebuilt map says (no events: nothing changed in the world), i.e.
   // every voxel is steady: no change state at all.

@@ -704,6 +704,7 @@ LoopCloser::VoxelSnapshot LoopCloser::voxelSnapshot() {
   s.disappeared = voxels_->disappeared();
   s.rebuilds = rebuilds_;
   s.timing = voxels_->lastTiming();
+  s.timing_total = voxels_->totalTiming();
   s.tracked_voxels = voxels_->trackedVoxels();
   s.stored_points = voxels_->storedPoints();
   s.tree_bytes = voxels_->treeBytes();

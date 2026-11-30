@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -136,6 +137,13 @@ std::vector<ChangeEvent> VoxelMap::integrate(double t, const gtsam::Pose3& T_map
   }
   last_ms_ =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  total_.rays_ms += timing_.rays_ms;
+  total_.update_ms += timing_.update_ms;
+  total_.changes_ms += timing_.changes_ms;
+  total_.maintenance_ms += timing_.maintenance_ms;
+  total_.points += timing_.points;
+  total_.endpoints += timing_.endpoints;
+  total_.free_cells += timing_.free_cells;
   return events;
 }
 
@@ -195,20 +203,40 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
     octomap::OcTreeKey key;
     if (tree_->coordToKeyChecked(p, key)) endpoints.insert(key);
   }
-  octomap::KeyRay ray;
-  for (const auto& key : endpoints) {
-    const octomap::point3d end = tree_->keyToCoord(key);
-    octomap::point3d dir = end - origin;
-    const double range = dir.norm();
-    if (range < 1e-6) continue;
-    dir /= static_cast<float>(range);
-    const bool inside = range <= max_range;
-    if (inside) occupied_cells.insert(key);
-    const double free_to = inside ? range - kFreeMarginVoxels * res : max_range;
-    if (free_to <= 0) continue;
-    if (tree_->computeRayKeys(origin, origin + dir * static_cast<float>(free_to), ray)) {
-      free_cells.insert(ray.begin(), ray.end());
+  // Ray casting is read-only on the tree and independent per endpoint: it runs on up to
+  // kRayChunks threads (it was over half of the integration time on EuRoC's machine hall: ~12 k
+  // rays crossing ~285 k free voxels per scan). The chunk count is FIXED, and the chunks' key
+  // sets are merged in chunk order, so the result does not depend on the machine's core count.
+  constexpr std::size_t kRayChunks = 8;
+  const std::vector<octomap::OcTreeKey> ends(endpoints.begin(), endpoints.end());
+  std::vector<octomap::KeySet> free_part(kRayChunks), occupied_part(kRayChunks);
+  auto cast = [&](std::size_t c) {
+    octomap::KeyRay ray;
+    for (std::size_t i = c; i < ends.size(); i += kRayChunks) {
+      const octomap::OcTreeKey& key = ends[i];
+      const octomap::point3d end = tree_->keyToCoord(key);
+      octomap::point3d dir = end - origin;
+      const double range = dir.norm();
+      if (range < 1e-6) continue;
+      dir /= static_cast<float>(range);
+      const bool inside = range <= max_range;
+      if (inside) occupied_part[c].insert(key);
+      const double free_to = inside ? range - kFreeMarginVoxels * res : max_range;
+      if (free_to <= 0) continue;
+      if (tree_->computeRayKeys(origin, origin + dir * static_cast<float>(free_to), ray)) {
+        free_part[c].insert(ray.begin(), ray.end());
+      }
     }
+  };
+  {
+    std::vector<std::future<void>> jobs;
+    for (std::size_t c = 1; c < kRayChunks; ++c) jobs.push_back(std::async(std::launch::async, cast, c));
+    cast(0);
+    for (auto& j : jobs) j.get();
+  }
+  for (std::size_t c = 0; c < kRayChunks; ++c) {
+    occupied_cells.insert(occupied_part[c].begin(), occupied_part[c].end());
+    free_cells.insert(free_part[c].begin(), free_part[c].end());
   }
   for (const auto& key : occupied_cells) free_cells.erase(key);  // a hit wins over a pass
   timing_.endpoints = endpoints.size();

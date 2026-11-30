@@ -119,6 +119,8 @@ class VoxelMap {
     std::size_t points = 0, endpoints = 0, free_cells = 0;
   };
   const Timing& lastTiming() const { return timing_; }
+  /// Sums over all integrations (divide by scans() for means).
+  const Timing& totalTiming() const { return total_; }
   /// Voxels with change-detection state (only those whose class changed recently).
   std::size_t trackedVoxels() const;
   /// Points kept for rebuilds, over all stored scans.
@@ -157,7 +159,7 @@ class VoxelMap {
   std::vector<Scan> scans_;
   octomap::KeySet pending_;  ///< confirmed free, "disappeared" not reported yet
   double last_ms_ = 0.0;
-  Timing timing_;
+  Timing timing_, total_;
   int scans_since_maintenance_ = 0;
   int appeared_ = 0, disappeared_ = 0;
 };

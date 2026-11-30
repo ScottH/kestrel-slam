@@ -205,15 +205,31 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
   }
   // Ray casting is read-only on the tree and independent per endpoint: it runs on up to
   // kRayChunks threads (it was over half of the integration time on EuRoC's machine hall: ~12 k
-  // rays crossing ~285 k free voxels per scan). The chunk count is FIXED, and the chunks' key
-  // sets are merged in chunk order, so the result does not depend on the machine's core count.
+  // rays crossing ~285 k free voxels per scan). Each thread takes a contiguous SECTOR of
+  // azimuth around the camera: rays of different sectors share voxels only near the camera, so
+  // the per-thread key sets barely overlap and merging them costs little (interleaved chunks
+  // overlapped almost completely, and merging made it slower than one thread). The chunk count is
+  // FIXED and the sets are merged in order, so results do not depend on the core count.
   constexpr std::size_t kRayChunks = 8;
-  const std::vector<octomap::OcTreeKey> ends(endpoints.begin(), endpoints.end());
+  std::vector<std::pair<float, octomap::OcTreeKey>> by_angle;
+  by_angle.reserve(endpoints.size());
+  for (const auto& key : endpoints) {
+    const octomap::point3d d = tree_->keyToCoord(key) - origin;
+    by_angle.emplace_back(std::atan2(d.y(), d.x()), key);
+  }
+  std::sort(by_angle.begin(), by_angle.end(), [](const auto& a, const auto& b) {
+    if (a.first != b.first) return a.first < b.first;
+    return a.second[0] != b.second[0] ? a.second[0] < b.second[0]
+           : a.second[1] != b.second[1] ? a.second[1] < b.second[1]
+                                        : a.second[2] < b.second[2];
+  });
   std::vector<octomap::KeySet> free_part(kRayChunks), occupied_part(kRayChunks);
   auto cast = [&](std::size_t c) {
     octomap::KeyRay ray;
-    for (std::size_t i = c; i < ends.size(); i += kRayChunks) {
-      const octomap::OcTreeKey& key = ends[i];
+    const std::size_t begin = by_angle.size() * c / kRayChunks;
+    const std::size_t end_i = by_angle.size() * (c + 1) / kRayChunks;
+    for (std::size_t i = begin; i < end_i; ++i) {
+      const octomap::OcTreeKey& key = by_angle[i].second;
       const octomap::point3d end = tree_->keyToCoord(key);
       octomap::point3d dir = end - origin;
       const double range = dir.norm();

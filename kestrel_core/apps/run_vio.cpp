@@ -60,6 +60,9 @@
 #include "kestrel/common/logging.hpp"
 #include "kestrel/config.hpp"
 #include "kestrel/eval/dynamic_overlay.hpp"
+#include <sys/resource.h>
+#include <unistd.h>
+
 #include "kestrel/io/euroc.hpp"
 #include "kestrel/io/trajectory_io.hpp"
 #include "kestrel/slam_system.hpp"
@@ -68,6 +71,39 @@
 #endif
 
 namespace {
+
+/// Resident memory of this process [MB] (Linux /proc; 0 elsewhere).
+double residentMb() {
+  std::ifstream statm("/proc/self/statm");
+  long pages_total = 0, pages_resident = 0;
+  if (!(statm >> pages_total >> pages_resident)) return 0.0;
+  return static_cast<double>(pages_resident) * static_cast<double>(sysconf(_SC_PAGESIZE)) / 1e6;
+}
+
+/// Peak resident memory of this process [MB].
+double peakResidentMb() {
+  rusage usage{};
+  getrusage(RUSAGE_SELF, &usage);
+  return static_cast<double>(usage.ru_maxrss) / 1e3;  // kB on Linux
+}
+
+/// Least-squares slope of y over x (0 with fewer than two distinct x).
+double slope(const std::vector<std::pair<double, double>>& xy) {
+  if (xy.size() < 2) return 0.0;
+  double mx = 0, my = 0;
+  for (const auto& [x, y] : xy) {
+    mx += x;
+    my += y;
+  }
+  mx /= static_cast<double>(xy.size());
+  my /= static_cast<double>(xy.size());
+  double sxy = 0, sxx = 0;
+  for (const auto& [x, y] : xy) {
+    sxy += (x - mx) * (y - my);
+    sxx += (x - mx) * (x - mx);
+  }
+  return sxx > 0 ? sxy / sxx : 0.0;
+}
 
 double percentile(std::vector<double> v, double p) {
   if (v.empty()) return 0.0;
@@ -199,6 +235,10 @@ int main(int argc, char** argv) {
 
     cv::VideoWriter video;
     std::vector<double> frame_ms, solve_ms;
+    // Memory over (data) time, sampled every 100 frames: growth per minute is an M10 metric
+    // (weeks of operation need a bounded map, SLAM Handbook §18.8).
+    std::vector<std::pair<double, double>> rss_samples;
+    double first_estimate_t = -1.0;
     int keyframes = 0, resets = 0, outliers = 0, removed_factors = 0;
     int masked_frames = 0, overlay_frames = 0;
     double blocked_sum = 0.0;
@@ -246,6 +286,7 @@ int main(int argc, char** argv) {
       const double ms =
           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
       frame_ms.push_back(ms);
+      if ((i - start_frame) % 100 == 0) rss_samples.emplace_back(t, residentMb());
       if (!out) continue;
 
 #ifdef KESTREL_WITH_FOXGLOVE
@@ -312,6 +353,7 @@ int main(int argc, char** argv) {
       }
 #endif
       if (!out->initialized) continue;
+      if (first_estimate_t < 0) first_estimate_t = t;
 
       kestrel::writeTum(est, t, out->state.pose());
       // In a loaded map, the map frame exists only after relocalization.
@@ -393,6 +435,10 @@ int main(int argc, char** argv) {
     std::printf("solve / keyframe [ms] median %.1f  p95 %.1f\n", percentile(solve_ms, 0.5),
                 percentile(solve_ms, 0.95));
     // Machine-readable run statistics (tools/regression_report.py reads these).
+    // Growth over the second half of the run (the first half includes start-up allocations).
+    std::vector<std::pair<double, double>> late(
+        rss_samples.begin() + static_cast<std::ptrdiff_t>(rss_samples.size() / 2), rss_samples.end());
+    const double rss_growth_mb_per_min = slope(late) * 60.0;
     std::ofstream(out_dir / "run_stats.json")
         << "{\n  \"frames\": " << n << ",\n  \"keyframes\": " << keyframes
         << ",\n  \"resets\": " << resets << ",\n  \"outliers\": " << outliers
@@ -400,8 +446,16 @@ int main(int argc, char** argv) {
         << ",\n  \"loop_closure_async\": " << (async_loops ? "true" : "false")
         << ",\n  \"frame_ms_median\": " << percentile(frame_ms, 0.5)
         << ",\n  \"frame_ms_p95\": " << percentile(frame_ms, 0.95)
+        << ",\n  \"frame_ms_p99\": " << percentile(frame_ms, 0.99)
+        << ",\n  \"frame_ms_max\": " << percentile(frame_ms, 1.0)
         << ",\n  \"solve_ms_median\": " << percentile(solve_ms, 0.5)
         << ",\n  \"solve_ms_p95\": " << percentile(solve_ms, 0.95)
+        << ",\n  \"solve_ms_p99\": " << percentile(solve_ms, 0.99)
+        << ",\n  \"rss_peak_mb\": " << peakResidentMb()
+        << ",\n  \"rss_end_mb\": " << residentMb()
+        << ",\n  \"rss_growth_mb_per_min\": " << rss_growth_mb_per_min
+        << ",\n  \"first_estimate_after_s\": "
+        << (first_estimate_t < 0 ? -1.0 : first_estimate_t - t_first)
         << ",\n  \"dynamic_enabled\": " << (config.dynamic.enable ? "true" : "false")
         << ",\n  \"removed_factors\": " << removed_factors
         << ",\n  \"heat_blocked_fraction_mean\": " << (n ? blocked_sum / n : 0.0)

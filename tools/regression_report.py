@@ -62,6 +62,7 @@ except ImportError:
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from analyze_loops import audit  # noqa: E402
 from evaluate import evaluate  # noqa: E402
+from metrics import run_metrics  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 DATA = pathlib.Path(os.environ.get('KESTREL_DATA', '/data'))
@@ -84,6 +85,24 @@ COLUMNS = [
     ('resets', 'Resets', '{:d}', True),
     ('frame_ms_median', 'ms/frame med', '{:.1f}', True),
     ('frame_ms_p95', 'ms/frame p95', '{:.1f}', True),
+]
+
+# Second table (tools/metrics.py defines each): accuracy that alignment cannot hide, drift,
+# robustness, loop detection quality and resources (SLAM Handbook §II.3, §18.8).
+METRIC_COLUMNS = [
+    ('ate4_vio_m', 'ATE 4-DoF VIO [m]', '{:.3f}', True),
+    ('ate4_slam_final_m', 'ATE 4-DoF SLAM [m]', '{:.3f}', True),
+    ('drift_5m_percent', 'Drift 5 m [%]', '{:.2f}', True),
+    ('drift_5m_deg_per_m', 'Drift 5 m [°/m]', '{:.3f}', True),
+    ('tracking_percent', 'Tracking [%]', '{:.1f}', False),
+    ('loop_precision', 'Loop precision', '{:.3f}', False),
+    ('loop_recall', 'Loop recall', '{:.2f}', False),
+    ('loop_episode_recall', 'Revisits found', '{:.2f}', False),
+    ('loop_error_median_m', 'Loop error [m]', '{:.3f}', True),
+    ('frame_ms_p99', 'ms p99', '{:.0f}', True),
+    ('frame_ms_max', 'ms max', '{:.0f}', True),
+    ('rss_peak_mb', 'Peak RAM [MB]', '{:.0f}', True),
+    ('rss_growth_mb_per_min', 'RAM growth [MB/min]', '{:.1f}', True),
 ]
 
 
@@ -163,6 +182,7 @@ def score(seq, out_dir):
         'solve_ms_median': stats.get('solve_ms_median'),
         'loop_closure_async': stats.get('loop_closure_async', False),
     })
+    row.update(run_metrics(out_dir))
     return row
 
 
@@ -192,12 +212,12 @@ def fmt(value, pattern):
     return pattern.format(int(value)) if pattern == '{:d}' else pattern.format(value)
 
 
-def summary_rows(rows):
+def summary_rows(rows, columns=COLUMNS):
     out = []
     for label, fn in (('**mean**', statistics.mean), ('**median**', statistics.median),
                       ('**max**', max)):
         cells = []
-        for key, _, pattern, _ in COLUMNS:
+        for key, _, pattern, _ in columns:
             values = [r[key] for r in rows if r.get(key) is not None]
             if not values:
                 cells.append('–')
@@ -362,6 +382,15 @@ def main() -> int:
             ['failed'] + ['–'] * (len(COLUMNS) - 1)
         table.append(f"| {r['name']} | {r['group']} | {' | '.join(cells)} |")
     table += summary_rows([r for r in rows if r['status'] == 'ok'])
+    metric_table = ['| Sequence | ' + ' | '.join(c[1] for c in METRIC_COLUMNS) + ' |',
+                    '|' + '---|' * (len(METRIC_COLUMNS) + 1)]
+    for r in rows:
+        if r['status'] == 'ok':
+            metric_table.append(f"| {r['name']} | "
+                                + ' | '.join(fmt(r.get(k), p) for k, _, p, _ in METRIC_COLUMNS)
+                                + ' |')
+    metric_table += [line.replace('| |', '|', 1) for line in
+                     summary_rows([r for r in rows if r['status'] == 'ok'], METRIC_COLUMNS)]
 
     m = meta['machine']
     report = [
@@ -380,6 +409,16 @@ def main() -> int:
         'available at each instant, *SLAM final* = pose graph after the run. *Wrong loops*: off by '
         '> 0.2 m or > 5° vs. ground truth (`tools/analyze_loops.py`). Timing includes inline loop '
         'closure (offline mode); live operation runs it in a separate thread.',
+        '',
+        '## Drift, robustness, loops and resources',
+        '',
+        *metric_table,
+        '',
+        '*ATE 4-DoF*: aligned by yaw + translation only (roll/pitch errors are not hidden). '
+        '*Drift*: RPE over 5 m of travel, all pairs. *Tracking*: frames with a pose. *Loop '
+        'recall*: ground-truth revisits (≤ 1 m, ≤ 30°, > 20 s later) that got a verified loop; '
+        '*Revisits found*: returns to a place with at least one loop. *RAM growth*: resident '
+        'memory over the second half of the run. Definitions: `tools/metrics.py`.',
         '',
         '## Regression check vs. baseline',
         '',

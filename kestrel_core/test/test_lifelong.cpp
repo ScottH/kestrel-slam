@@ -201,7 +201,10 @@ TEST_F(LifelongTest, RemovedObjectsArePrunedOcclusionIsNot) {
   const KeyframeMap day0 = loadKeyframeMap(map_path_);
   config_.mapping.cull_distance_m = 0.3;
 
-  const gtsam::Pose3 T_odom_world(gtsam::Rot3::RzRyRx(0.02, -0.01, 0.8), gtsam::Point3(2, -1, 0.3));
+  // Each day's odometry frame is offset from the map by a yaw and a translation: a VIO frame is
+  // always gravity-aligned, which the pose graph's attitude factors rely on (a tilted offset
+  // here once made them fight the synthetic odometry; see test_keyframe_map for that case).
+  const gtsam::Pose3 T_odom_world(gtsam::Rot3::RzRyRx(0.0, 0.0, 0.8), gtsam::Point3(2, -1, 0.3));
   int oa, ot, wa, wt;
   for (int day = 1; day <= 3; ++day) {
     const LoopCloser* c = runDay(day, true, T_odom_world);

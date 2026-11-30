@@ -160,6 +160,11 @@ class VoxelMap {
   octomap::KeySet pending_;  ///< confirmed free, "disappeared" not reported yet
   double last_ms_ = 0.0;
   Timing timing_, total_;
+  // Per-scan key buffers, REUSED across scans (packed 48-bit keys, sorted + unique): one heap
+  // allocation per key in hash sets fragmented the heap (MH_04: 865 MB freed but kept by malloc).
+  static constexpr std::size_t kRayChunks = 8;
+  std::vector<uint64_t> ray_free_[kRayChunks], ray_occupied_[kRayChunks], merged_free_,
+      merged_occupied_;
   int scans_since_maintenance_ = 0;
   int appeared_ = 0, disappeared_ = 0;
 };

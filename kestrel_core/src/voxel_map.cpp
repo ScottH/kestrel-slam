@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <future>
 #include <limits>
@@ -209,7 +210,7 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
   const auto t_start = std::chrono::steady_clock::now();
   constexpr double kFreeMarginVoxels = 2.0;
   const double res = config_.voxel_size_m, max_range = config_.max_integration_range_m;
-  octomap::KeySet endpoints, free_cells, occupied_cells;
+  octomap::KeySet endpoints;
   for (const auto& p : cloud) {
     octomap::OcTreeKey key;
     if (tree_->coordToKeyChecked(p, key)) endpoints.insert(key);
@@ -220,8 +221,7 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
   // azimuth around the camera: rays of different sectors share voxels only near the camera, so
   // the per-thread key sets barely overlap and merging them costs little (interleaved chunks
   // overlapped almost completely, and merging made it slower than one thread). The chunk count is
-  // FIXED and the sets are merged in order, so results do not depend on the core count.
-  constexpr std::size_t kRayChunks = 8;
+  // FIXED and the keys are sorted, so results do not depend on the core count.
   std::vector<std::pair<float, octomap::OcTreeKey>> by_angle;
   by_angle.reserve(endpoints.size());
   for (const auto& key : endpoints) {
@@ -234,8 +234,14 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
            : a.second[1] != b.second[1] ? a.second[1] < b.second[1]
                                         : a.second[2] < b.second[2];
   });
-  std::vector<octomap::KeySet> free_part(kRayChunks), occupied_part(kRayChunks);
+  auto pack = [](const octomap::OcTreeKey& k) {
+    return (static_cast<uint64_t>(k[0]) << 32) | (static_cast<uint64_t>(k[1]) << 16) | k[2];
+  };
   auto cast = [&](std::size_t c) {
+    std::vector<uint64_t>& free_keys = ray_free_[c];
+    std::vector<uint64_t>& occupied_keys = ray_occupied_[c];
+    free_keys.clear();
+    occupied_keys.clear();
     octomap::KeyRay ray;
     const std::size_t begin = by_angle.size() * c / kRayChunks;
     const std::size_t end_i = by_angle.size() * (c + 1) / kRayChunks;
@@ -247,13 +253,18 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
       if (range < 1e-6) continue;
       dir /= static_cast<float>(range);
       const bool inside = range <= max_range;
-      if (inside) occupied_part[c].insert(key);
+      if (inside) occupied_keys.push_back(pack(key));
       const double free_to = inside ? range - kFreeMarginVoxels * res : max_range;
       if (free_to <= 0) continue;
       if (tree_->computeRayKeys(origin, origin + dir * static_cast<float>(free_to), ray)) {
-        free_part[c].insert(ray.begin(), ray.end());
+        for (const auto& k : ray) free_keys.push_back(pack(k));
       }
     }
+    std::sort(free_keys.begin(), free_keys.end());
+    free_keys.erase(std::unique(free_keys.begin(), free_keys.end()), free_keys.end());
+    std::sort(occupied_keys.begin(), occupied_keys.end());
+    occupied_keys.erase(std::unique(occupied_keys.begin(), occupied_keys.end()),
+                        occupied_keys.end());
   };
   {
     std::vector<std::future<void>> jobs;
@@ -261,11 +272,39 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
     cast(0);
     for (auto& j : jobs) j.get();
   }
-  for (std::size_t c = 0; c < kRayChunks; ++c) {
-    occupied_cells.insert(occupied_part[c].begin(), occupied_part[c].end());
-    free_cells.insert(free_part[c].begin(), free_part[c].end());
+  // Merge the sorted chunks (sectors barely overlap, so this is close to linear), then a hit
+  // wins over a pass: free = free − occupied.
+  auto merge = [](std::vector<uint64_t>* parts, std::vector<uint64_t>* out) {
+    out->clear();
+    for (std::size_t c = 0; c < kRayChunks; ++c) {
+      const auto mid = static_cast<std::ptrdiff_t>(out->size());
+      out->insert(out->end(), parts[c].begin(), parts[c].end());
+      std::inplace_merge(out->begin(), out->begin() + mid, out->end());
+    }
+    out->erase(std::unique(out->begin(), out->end()), out->end());
+  };
+  merge(ray_occupied_, &merged_occupied_);
+  merge(ray_free_, &merged_free_);
+  {
+    auto keep = merged_free_.begin();
+    auto occ = merged_occupied_.begin();
+    for (auto it = merged_free_.begin(); it != merged_free_.end(); ++it) {
+      while (occ != merged_occupied_.end() && *occ < *it) ++occ;
+      if (occ != merged_occupied_.end() && *occ == *it) continue;
+      *keep++ = *it;
+    }
+    merged_free_.erase(keep, merged_free_.end());
   }
-  for (const auto& key : occupied_cells) free_cells.erase(key);  // a hit wins over a pass
+  auto unpack = [](uint64_t v) {
+    return octomap::OcTreeKey(static_cast<octomap::key_type>(v >> 32),
+                              static_cast<octomap::key_type>((v >> 16) & 0xffff),
+                              static_cast<octomap::key_type>(v & 0xffff));
+  };
+  std::vector<octomap::OcTreeKey> free_cells, occupied_cells;
+  free_cells.reserve(merged_free_.size());
+  occupied_cells.reserve(merged_occupied_.size());
+  for (const uint64_t v : merged_free_) free_cells.push_back(unpack(v));
+  for (const uint64_t v : merged_occupied_) occupied_cells.push_back(unpack(v));
   timing_.endpoints = endpoints.size();
   timing_.free_cells = free_cells.size();
   const auto t_rays = std::chrono::steady_clock::now();
@@ -318,9 +357,13 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
   }
   const auto t_update = std::chrono::steady_clock::now();
 
-  // Hysteresis + dwell on every voxel this scan touched.
+  // Hysteresis + dwell on every voxel this scan touched. Not during a rebuild (events = false):
+  // nothing changed in the world, and re-applying every scan at once (dwell can never pass)
+  // would create change state for millions of voxels — on MH_04 that churn left ~650 MB of
+  // freed-but-held heap after each rebuild.
   std::vector<ChangeEvent> out;
   std::vector<octomap::OcTreeKey> settled;
+  if (!events) touched.clear();
   for (const auto& [key, before, now] : touched) {
     {
       auto found = tracks.find(key);

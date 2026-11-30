@@ -3,8 +3,8 @@
 **Stereo-inertial SLAM for ROS 2 with loop closure and lifelong mapping in changing environments,
 built for the Orbbec Gemini 335L / 335Lg and written as teaching code.**
 
-> 🚧 **Status: M0–M7 merged; M8 (voxel map + change detection) in review — maps that learn what has gone,
-> relocalizes in a saved map within 1–3 s at 2–4 cm cross-session error; mean ATE over TUM-VI + EuRoC:
+> 🚧 **Status: M0–M8 merged; M9 (ROS 2 node for Nav2) in review — maps that learn what has gone, a
+> voxel map that reports changes, relocalizes in a saved map within 1–3 s at 2–4 cm cross-session error; mean ATE over TUM-VI + EuRoC:
 > 7.7 cm odometry → 2.3 cm SLAM, no resets, and robust to a large object crossing the view
 > ([benchmarks](docs/benchmarks.md)).** The SLAM
 > algorithms are being built milestone
@@ -39,6 +39,15 @@ docker compose run --rm shell     # interactive shell with all tools
 `run_vio … --foxglove` streams the SLAM internals live (open `ws://<machine>:8765` in Foxglove),
 `--mcap run.mcap` records them. See [docs/visualization.md](docs/visualization.md).
 
+### Run it in ROS 2
+
+```bash
+docker compose run --rm slam foxglove:=true                    # camera + SLAM, live
+docker compose run --rm slam --bag /data/bags/<name> foxglove:=true   # replay a recording
+```
+
+Topics, TF, services and Nav2 notes: [docs/ros.md](docs/ros.md).
+
 ### Record data with the camera
 
 ```bash
@@ -71,7 +80,7 @@ Kestrel is meant to be read as well as run:
 |------|------|
 | `kestrel_core/` | The SLAM library: pure C++17, no ROS dependency, unit-tested |
 | `kestrel_ros/` | ROS 2 node (adapter between ROS messages and the library) |
-| `kestrel_interfaces/` | ROS 2 service definitions (save/load/reset map) |
+| `kestrel_interfaces/` | ROS 2 interfaces: `Status` message, save/load/reset map services |
 | `kestrel_capture/` | Rosbag recorder + live data-quality monitor for the Gemini 335Lg |
 | `docker/`, `compose.yaml` | Container images and services |
 | `docs/` | Dev plan, theory chapters, references, hardware guides |

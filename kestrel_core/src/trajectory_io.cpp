@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "kestrel/io/trajectory_io.hpp"
+
+#include <fstream>
+#include <iomanip>
+
+namespace kestrel {
+
+void writeTum(std::ostream& out, double t, const gtsam::Pose3& T) {
+  const gtsam::Quaternion q = T.rotation().toQuaternion();
+  const gtsam::Point3& p = T.translation();
+  out << std::fixed << std::setprecision(9) << t << ' ' << std::setprecision(6) << p.x() << ' '
+      << p.y() << ' ' << p.z() << ' ' << q.x() << ' ' << q.y() << ' ' << q.z() << ' ' << q.w()
+      << '\n';
+}
+
+void writeTumFile(const std::string& path,
+                  const std::vector<std::pair<double, gtsam::Pose3>>& poses) {
+  std::ofstream out(path);
+  for (const auto& [t, T] : poses) writeTum(out, t, T);
+}
+
+void writeLoops(const std::string& path, const std::vector<LoopEvent>& loops) {
+  std::ofstream lf(path);
+  lf << "# t_query t_match x y z qx qy qz qw inliers score\n";
+  for (const auto& l : loops) {
+    const gtsam::Quaternion q = l.T_match_query.rotation().toQuaternion();
+    const gtsam::Point3& p = l.T_match_query.translation();
+    lf << std::fixed << std::setprecision(9) << l.t_query << ' ' << l.t_match << ' '
+       << std::setprecision(6) << p.x() << ' ' << p.y() << ' ' << p.z() << ' ' << q.x() << ' '
+       << q.y() << ' ' << q.z() << ' ' << q.w() << ' ' << l.inliers << ' ' << l.score << '\n';
+  }
+}
+
+}  // namespace kestrel

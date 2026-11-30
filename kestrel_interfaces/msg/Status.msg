@@ -15,8 +15,9 @@ int32 outliers
 
 float64 frame_ms          # processing time of this frame
 float64 solve_ms          # estimator solve (keyframes)
-float64 latency_ms        # from the image's stamp to this message (includes queueing)
+float64 latency_ms        # from the frame's arrival at the node to this message (queue + processing)
 int32 queue_frames        # frames waiting to be processed
+int32 dropped_frames      # frames dropped so far because processing fell behind (live mode)
 
 int32 occupied_voxels
 int32 changes_appeared

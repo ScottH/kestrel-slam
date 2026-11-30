@@ -126,7 +126,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       gdb valgrind clang-format clangd python3-matplotlib python3-scipy python3-venv \
       sudo less nano unzip wget usbutils \
       ros-${ROS_DISTRO}-foxglove-bridge \
-      ros-${ROS_DISTRO}-rosbag2
+      ros-${ROS_DISTRO}-rosbag2 \
+      ros-${ROS_DISTRO}-nav2-map-server
 
 # evo (trajectory evaluation: ATE/RPE) lives in a venv so it never fights the system Python.
 RUN python3 -m venv --system-site-packages /opt/evo \

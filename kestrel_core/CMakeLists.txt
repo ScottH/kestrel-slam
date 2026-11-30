@@ -65,6 +65,7 @@ add_library(kestrel_core
   src/place_recognizer.cpp
   src/slam_system.cpp
   src/stereo_rig.cpp
+  src/trajectory_io.cpp
   src/voxel_map.cpp
   src/vio_estimator.cpp
 )

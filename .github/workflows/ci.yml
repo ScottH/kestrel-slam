@@ -77,6 +77,14 @@ jobs:
           KESTREL_DATA_DIR="$data" docker compose run --rm -T -e KESTREL_COMMIT="${GITHUB_SHA::7}" \
             shell /ws/src/kestrel_slam/tools/regression_report.py --ci
 
+      # ROS node (M9): the clip as a Gemini-layout bag, replayed through kestrel_node, must give
+      # byte-identical results to run_vio; all topics published, TF tree sound, the grid loads in
+      # Nav2's map_server (tools/ros_replay_check.py, docs/ros.md).
+      - name: ROS replay check
+        run: |
+          KESTREL_DATA_DIR="$RUNNER_TEMP/kestrel_data" docker compose run --rm -T shell \
+            /ws/src/kestrel_slam/tools/ros_replay_check.py
+
       - name: Upload regression report
         if: always()
         uses: actions/upload-artifact@v4
@@ -85,4 +93,14 @@ jobs:
           path: |
             ${{ runner.temp }}/kestrel_data/results/regression/ci/latest.md
             ${{ runner.temp }}/kestrel_data/results/regression/ci/reports/
+          if-no-files-found: ignore
+
+      - name: Upload ROS replay report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ros-replay-report
+          path: |
+            ${{ runner.temp }}/kestrel_data/results/ros_replay_check/report.*
+            ${{ runner.temp }}/kestrel_data/results/ros_replay_check/*.log
           if-no-files-found: ignore

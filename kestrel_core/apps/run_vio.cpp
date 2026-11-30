@@ -61,20 +61,13 @@
 #include "kestrel/config.hpp"
 #include "kestrel/eval/dynamic_overlay.hpp"
 #include "kestrel/io/euroc.hpp"
+#include "kestrel/io/trajectory_io.hpp"
 #include "kestrel/slam_system.hpp"
 #ifdef KESTREL_WITH_FOXGLOVE
 #include "kestrel/viz/foxglove_visualizer.hpp"
 #endif
 
 namespace {
-
-void writeTum(std::ofstream& out, double t, const gtsam::Pose3& T) {
-  const gtsam::Quaternion q = T.rotation().toQuaternion();
-  const gtsam::Point3& p = T.translation();
-  out << std::fixed << std::setprecision(9) << t << ' ' << std::setprecision(6) << p.x() << ' '
-      << p.y() << ' ' << p.z() << ' ' << q.x() << ' ' << q.y() << ' ' << q.z() << ' ' << q.w()
-      << '\n';
-}
 
 double percentile(std::vector<double> v, double p) {
   if (v.empty()) return 0.0;
@@ -155,7 +148,7 @@ int main(int argc, char** argv) {
     const auto& ground_truth = dataset.groundTruth();
     if (!ground_truth.empty()) {
       std::ofstream gt(out_dir / "groundtruth.tum");
-      for (const auto& g : ground_truth) writeTum(gt, g.t, g.T_world_body);
+      for (const auto& g : ground_truth) kestrel::writeTum(gt, g.t, g.T_world_body);
     }
 
     if (!load_map.empty()) config.mapping.map_path = load_map;
@@ -320,11 +313,11 @@ int main(int argc, char** argv) {
 #endif
       if (!out->initialized) continue;
 
-      writeTum(est, t, out->state.pose());
+      kestrel::writeTum(est, t, out->state.pose());
       // In a loaded map, the map frame exists only after relocalization.
-      if (slam_out->localized) writeTum(est_map, t, slam_out->T_map_body);
+      if (slam_out->localized) kestrel::writeTum(est_map, t, slam_out->T_map_body);
       if (out->is_keyframe) {
-        writeTum(kfs, t, out->state.pose());
+        kestrel::writeTum(kfs, t, out->state.pose());
         ++keyframes;
         solve_ms.push_back(out->solve_ms);
       }
@@ -388,19 +381,9 @@ int main(int argc, char** argv) {
     }
     if (const auto* lc = slam.loopCloser()) {
       std::ofstream kfm(out_dir / "keyframes_map.tum");
-      for (const auto& [id, kt, pose] : lc->keyframePoses()) writeTum(kfm, kt, pose);
+      for (const auto& [id, kt, pose] : lc->keyframePoses()) kestrel::writeTum(kfm, kt, pose);
       loops = static_cast<int>(lc->loops().size());
-      // Every verified loop, for analysis: t_query t_match x y z qx qy qz qw inliers score, where
-      // the pose is the query body in the match body frame (tools/analyze_loops.py).
-      std::ofstream lf(out_dir / "loops.txt");
-      lf << "# t_query t_match x y z qx qy qz qw inliers score\n";
-      for (const auto& l : lc->loops()) {
-        const gtsam::Quaternion q = l.T_match_query.rotation().toQuaternion();
-        const gtsam::Point3& p = l.T_match_query.translation();
-        lf << std::fixed << std::setprecision(9) << l.t_query << ' ' << l.t_match << ' '
-           << std::setprecision(6) << p.x() << ' ' << p.y() << ' ' << p.z() << ' ' << q.x() << ' '
-           << q.y() << ' ' << q.z() << ' ' << q.w() << ' ' << l.inliers << ' ' << l.score << '\n';
-      }
+      kestrel::writeLoops((out_dir / "loops.txt").string(), lc->loops());
     }
     std::printf("loop closures %d\n", loops);
     std::printf("frames %zu, keyframes %d, resets %d, outliers reported %d\n", n, keyframes, resets,

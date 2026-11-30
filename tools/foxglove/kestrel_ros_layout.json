@@ -1,0 +1,284 @@
+{
+  "configById": {
+    "3D!ros": {
+      "cameraState": {
+        "distance": 8,
+        "perspective": true,
+        "phi": 55,
+        "thetaOffset": 45,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.1,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "followTf": "base_link",
+      "scene": {},
+      "transforms": {},
+      "topics": {
+        "/kestrel/landmarks": {
+          "visible": true,
+          "pointSize": 3,
+          "colorMode": "flat",
+          "flatColor": "#30a0ffff"
+        },
+        "/kestrel/path": {
+          "visible": true
+        },
+        "/kestrel/pose_graph": {
+          "visible": true
+        },
+        "/kestrel/pose": {
+          "visible": false
+        },
+        "/odom": {
+          "visible": true
+        },
+        "/kestrel/voxels": {
+          "visible": false,
+          "pointSize": 6,
+          "pointShape": "square",
+          "colorMode": "colormap",
+          "colorMap": "turbo",
+          "colorField": "height",
+          "decayTime": 0
+        },
+        "/map": {
+          "visible": false,
+          "colorMode": "map",
+          "frameLocked": true
+        },
+        "/kestrel/changes": {
+          "visible": true
+        }
+      },
+      "layers": {
+        "grid": {
+          "visible": true,
+          "layerId": "foxglove.Grid",
+          "frameId": "odom",
+          "size": 20,
+          "divisions": 20
+        }
+      }
+    },
+    "3D!rosmap": {
+      "cameraState": {
+        "distance": 25,
+        "perspective": false,
+        "phi": 0,
+        "thetaOffset": 0,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.1,
+        "far": 5000
+      },
+      "followMode": "follow-none",
+      "followTf": "map",
+      "scene": {},
+      "transforms": {},
+      "topics": {
+        "/map": {
+          "visible": true,
+          "colorMode": "map",
+          "frameLocked": true
+        },
+        "/kestrel/voxels": {
+          "visible": true,
+          "pointSize": 6,
+          "pointShape": "square",
+          "colorMode": "colormap",
+          "colorMap": "turbo",
+          "colorField": "height",
+          "decayTime": 0
+        },
+        "/kestrel/map_points": {
+          "visible": false,
+          "pointSize": 3,
+          "colorMode": "gradient",
+          "colorField": "persistence",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#ff3030ff",
+            "#30e060ff"
+          ]
+        },
+        "/kestrel/changes": {
+          "visible": true
+        },
+        "/kestrel/path": {
+          "visible": true
+        },
+        "/kestrel/pose": {
+          "visible": true
+        }
+      },
+      "layers": {}
+    },
+    "Image!ir": {
+      "imageMode": {
+        "imageTopic": "/camera/left_ir/image_raw"
+      }
+    },
+    "Plot!timing": {
+      "title": "Timing [ms] (frame, solve, latency)",
+      "paths": [
+        {
+          "value": "/kestrel/status.frame_ms",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.solve_ms",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.latency_ms",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.queue_frames",
+          "enabled": false
+        },
+        {
+          "value": "/kestrel/status.dropped_frames",
+          "enabled": false
+        }
+      ]
+    },
+    "Plot!tracking": {
+      "title": "Tracking",
+      "paths": [
+        {
+          "value": "/kestrel/status.tracked_features",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.landmarks_in_window",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.outliers",
+          "enabled": true
+        }
+      ]
+    },
+    "Plot!rosmap": {
+      "title": "Map (voxels, changes, persistence, loops)",
+      "paths": [
+        {
+          "value": "/kestrel/status.occupied_voxels",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.changes_appeared",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.changes_disappeared",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.map_points_pruned",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.loops",
+          "enabled": true
+        }
+      ]
+    },
+    "StateTransitions!state": {
+      "paths": [
+        {
+          "value": "/kestrel/status.initialized",
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/kestrel/status.localized",
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/kestrel/status.reset",
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/kestrel/status.laser_frame_skipped",
+          "timestampMethod": "receiveTime"
+        }
+      ]
+    },
+    "RosOut!log": {
+      "topicToRender": "/rosout"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "splitPercentage": 50,
+    "first": {
+      "direction": "column",
+      "splitPercentage": 55,
+      "first": "3D!ros",
+      "second": {
+        "direction": "row",
+        "splitPercentage": 65,
+        "first": "3D!rosmap",
+        "second": "RosOut!log"
+      }
+    },
+    "second": {
+      "direction": "column",
+      "splitPercentage": 40,
+      "first": "Image!ir",
+      "second": {
+        "direction": "column",
+        "splitPercentage": 25,
+        "first": "StateTransitions!state",
+        "second": {
+          "direction": "column",
+          "first": {
+            "direction": "row",
+            "first": "Plot!timing",
+            "second": "Plot!tracking"
+          },
+          "second": "Plot!rosmap"
+        }
+      }
+    }
+  }
+}

@@ -60,9 +60,9 @@
 #include <functional>
 #include <map>
 #include <memory>
-#include <optional>
 #include <mutex>
 #include <opencv2/core.hpp>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -188,8 +188,7 @@ class LoopCloser {
   /// `covariance` (optional): of the BODY-frame relative pose T_mb_qb, 6×6 [rotation,
   /// translation] in GTSAM's tangent space, from the PnP inliers (see LoopClosureConfig).
   int verify(const KeyframeFeatures& match, const KeyframeFeatures& query,
-             gtsam::Pose3* T_matchcam_querycam,
-             gtsam::Matrix6* covariance = nullptr) const;
+             gtsam::Pose3* T_matchcam_querycam, gtsam::Matrix6* covariance = nullptr) const;
 
   /// Adds a loop constraint between two known keyframes and re-optimizes (also used by tests).
   /// Returns false if the pose graph rejected it as inconsistent (see loop_max_chi2).
@@ -199,7 +198,8 @@ class LoopCloser {
   gtsam::SharedNoiseModel loopNoise(const std::optional<gtsam::Matrix6>& covariance,
                                     double length_m = 0.0) const;
   /// Holds a keyframe's roll/pitch to the VIO's gravity direction (attitude_sigma).
-  void addAttitude(gtsam::NonlinearFactorGraph* graph, int id, const gtsam::Pose3& T_odom_body) const;
+  void addAttitude(gtsam::NonlinearFactorGraph* graph, int id,
+                   const gtsam::Pose3& T_odom_body) const;
 
  private:
   struct Record {

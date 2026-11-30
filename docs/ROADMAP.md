@@ -342,7 +342,8 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
       every loop against ground truth; `tools/regression_report.py` compares VIO vs. SLAM and checks for regressions
 - [x] Foxglove: pose graph `/slam/graph` (odometry edges, magenta loop closures), corrected path
       `/slam/path`, window factor graph `/vio/factors` (IMU + visual factors), factor counts
-- [ ] **PCM**: buffer verified loop hypotheses, test them pairwise (cycle loop–odometry–loop–
+- [ ] **PCM** (no wrong-place loops on the benchmarks yet; all "wrong" ones were imprecise, now
+      handled by the covariance + σ cap; needed for D10 aliasing): buffer verified loop hypotheses, test them pairwise (cycle loop–odometry–loop–
       odometry against identity, χ² threshold growing with the odometry between them), accept the
       maximum clique; require a clique ≥ 3 in aliased maps (📖 HB §3.2.2, p. 81–85)
 - [ ] **GNC** back-end: background batch `GncOptimizer<LM>` (truncated least squares, odometry
@@ -352,15 +353,16 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
       loop candidates; anything outside needs a PCM clique (📖 HB Prelude I.3, p. 10)
 - [ ] Odometry edges that span a VIO reset or a weak-tracking interval get inflated covariance
       and are not "known inliers" (📖 HB p. 96–98; Ch. 6 §6.3, p. 180)
-- [ ] Loop-edge covariance from the PnP Jacobians, Σ = (JᵀΣ_px⁻¹J)⁻¹ over the inliers, carried
-      to the body frame with the adjoint; replaces the hand-tuned 5 cm / 1.1° (📖 HB §6.2.1,
-      p. 175; §2.1.4–2.1.5, p. 59–61)
+- [x] Loop-edge covariance from the PnP Jacobians (with stereo depth uncertainty per point and
+      a fitted 2 %-of-length term), carried to the body frame with the adjoint; loops with σ > 4 cm
+      not used. Checked against ground truth (median |e|/σ 1.53); loops > 0.2 m off 1.7 → 0.7
+      (📖 HB §6.2.1, p. 175; §2.1.4–2.1.5, p. 59–61)
 - [ ] After a correction > 10 cm, iterate iSAM2 until converged (or batch LM and re-seed); log
       iterations and final error (📖 HB §1.7.3, p. 50–51)
 - [ ] Verification: OpenCV USAC (MAGSAC++ / PROSAC ordered by ratio score) and a 3D–3D
       distance-invariant clique pre-filter before PnP (📖 HB §3.4, p. 98; Example 3.2, p. 82)
-- [ ] Reconcile the docs (DEV_PLAN, theory ch. 08 §6: 4-DoF graph with robust edges) with the
-      code (6-DoF `Pose3`, Gaussian edges): choose, test the tilt pitfall, update the docs
+- [x] 4-DoF behaviour in the 6-DoF graph: GTSAM `Pose3AttitudeFactor` per keyframe; the tilt was
+      real (MH_02 4-DoF SLAM ATE 10.3 → 3.8 cm); theory ch. 08 §6.2a
 
 **Verify**
 - [x] BoW: the right place wins (unit test)

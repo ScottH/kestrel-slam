@@ -4,12 +4,12 @@
 
 #include "kestrel/loop/loop_closer.hpp"
 
-#include <gtsam/geometry/StereoPoint2.h>
-#include <gtsam/inference/Symbol.h>
-#include <gtsam/nonlinear/ISAM2.h>
 #include <gtsam/geometry/Cal3_S2.h>
 #include <gtsam/geometry/PinholePose.h>
+#include <gtsam/geometry/StereoPoint2.h>
+#include <gtsam/inference/Symbol.h>
 #include <gtsam/navigation/AttitudeFactor.h>
+#include <gtsam/nonlinear/ISAM2.h>
 #include <gtsam/slam/BetweenFactor.h>
 #include <gtsam/slam/PriorFactor.h>
 
@@ -38,7 +38,6 @@ gtsam::Key K(int id) {
 constexpr int kMaxHamming = 64;
 /// Only one accepted loop per this many keyframes: consecutive keyframes re-detect the same loop.
 constexpr int kMinKeyframesBetweenLoops = 5;
-
 
 /// The loop's predicted 1σ, as √ of the mean variance of its translation / rotation axes.
 void setSigmas(LoopEvent* e, const gtsam::noiseModel::Base& noise) {
@@ -353,9 +352,9 @@ void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) 
     graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
         K(x->match_id), K(x->query_id), x->T_match_query,
         loopNoise(x->covariance, x->T_match_query.translation().norm()));
-    edges_.push_back(MapEdge{
-        x->match_id, x->query_id, x->T_match_query,
-        loopNoise(x->covariance, x->T_match_query.translation().norm())->sigmas(), true});
+    edges_.push_back(
+        MapEdge{x->match_id, x->query_id, x->T_match_query,
+                loopNoise(x->covariance, x->T_match_query.translation().norm())->sigmas(), true});
     events.push_back(LoopEvent{x->query_id, x->match_id, records_.at(x->query_id).t,
                                records_.at(x->match_id).t, x->T_match_query, x->inliers, x->score});
     setSigmas(&events.back(), *loopNoise(x->covariance, x->T_match_query.translation().norm()));
@@ -472,8 +471,7 @@ KeyframeFeatures LoopCloser::describe(const cv::Mat& left, const cv::Mat& right)
 // ------------------------------------------------------------------------------------------------
 
 int LoopCloser::verify(const KeyframeFeatures& match, const KeyframeFeatures& query,
-                       gtsam::Pose3* T_matchcam_querycam,
-                       gtsam::Matrix6* covariance) const {
+                       gtsam::Pose3* T_matchcam_querycam, gtsam::Matrix6* covariance) const {
   if (match.with_depth < config_.min_inliers || query.descriptors.empty()) return 0;
   // Candidate side: only keypoints with a 3D position can anchor PnP.
   std::vector<int> index;
@@ -544,8 +542,8 @@ int LoopCloser::verify(const KeyframeFeatures& match, const KeyframeFeatures& qu
       }
       const double sz = P.z() * P.z() * config_.loop_disparity_sigma / fb;
       const gtsam::Vector3 ray = P / P.z();
-      const gtsam::Matrix2 S =
-          s_px2 * gtsam::Matrix2::Identity() + Jp * (sz * sz * ray * ray.transpose()) * Jp.transpose();
+      const gtsam::Matrix2 S = s_px2 * gtsam::Matrix2::Identity() +
+                               Jp * (sz * sz * ray * ray.transpose()) * Jp.transpose();
       H += Jx.transpose() * S.inverse() * Jx;
     }
     // Camera frame → body frame: T_mb_qb = T_B_C · T_mc_qc · T_C_B, so a right perturbation ξ of

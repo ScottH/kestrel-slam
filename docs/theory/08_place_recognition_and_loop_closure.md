@@ -159,6 +159,53 @@ Cauchy), so that a wrong loop that slipped through verification is down-weighted
 obeyed. The oldest keyframe of the reference sequence is held fixed (gauge,
 [Ch. 05](05_nonlinear_least_squares.md) §7).
 
+### 6.2a How Kestrel does it: a 6-DoF graph with attitude factors
+
+Kestrel's graph uses full `Pose3` nodes, which GTSAM handles directly, and keeps the 4-DoF
+behaviour with one extra factor per keyframe. **GTSAM's `Pose3AttitudeFactor`** holds the
+direction of gravity in the body frame to the VIO's, with σ = 0.005 rad
+(`loop_closure.attitude_sigma`). Loops can then move positions and yaw, the four drifting
+dimensions, but cannot tilt the map.
+
+This was not hypothetical. Without the factor, EuRoC MH_02's pose graph was **tilted**: aligned
+by SE(3), its ATE looked like a fine 2.6 cm, because the SE(3) alignment rotates roll and pitch
+away. Aligned by yaw and translation only (4-DoF, the fair alignment for VIO), the SLAM result
+was **10.3 cm, worse than the odometry's 4.9 cm**. With attitude factors it is 3.7 cm. Over 12
+sequences × 3 start frames, the mean 4-DoF SLAM ATE drops from 4.5 to 3.4 cm.
+
+### 6.2b Loop edges with an honest covariance
+
+A loop edge's covariance decides how hard the loop pulls, and whether the χ² check (§8) can tell
+a bad loop from a good one. Kestrel computes it from the PnP solution itself
+(`LoopCloser::verify`):
+
+$$
+\Lambda = \sum_{i \in \text{inliers}} \mathbf{J}_i^\top \left(\sigma_{px}^2 \mathbf{I} +
+\mathbf{J}_{p,i}\,\Sigma_{p,i}\,\mathbf{J}_{p,i}^\top\right)^{-1} \mathbf{J}_i,
+\qquad \Sigma_{p,i} = \sigma_{z,i}^2\, \mathbf{r}_i \mathbf{r}_i^\top,\quad
+\sigma_{z,i} = \frac{z_i^2\, \sigma_d}{f\,b},
+$$
+
+where $\mathbf{J}_i$ is the reprojection Jacobian with respect to the query camera's pose, and
+$\Sigma_{p,i}$ the stereo depth uncertainty of the matched 3-D point along its ray
+$\mathbf{r}_i$. A loop resting on few or distant points is therefore uncertain. $\Lambda^{-1}$
+is moved from the camera to the body frame with the adjoint of body ← camera. A floor
+(0.005 m / 0.002 rad) and a term growing with the loop's length are added:
+$\sigma^2 \mathrel{+}= (0.02\,d)^2$.
+
+**Checked against ground truth.** `loops.txt` now holds each loop's predicted σ, and
+`analyze_loops.py` reports the share of loops whose real error lies within 3.37σ (99 % for a
+consistent 3-D Gaussian). On 2950 loops the per-point model alone was about right in shape,
+larger for fewer inliers and for longer loops. It was too small, though, by a factor that grew
+with the loop's length (median |e|/σ 1.8 → 3.0 from < 0.5 m to 2–5 m): the signature of a small
+scale or calibration error. Fitting that term (2 % of the length, no global scale) gives a
+median |e|/σ of 1.53, against 1.54 for a perfectly consistent model.
+
+**Uncertain loops are not used.** With an honest σ the imprecise loops stand out. 25 of the 30
+loops that were off by more than 0.2 m had a predicted σ above 4 cm, while 96 % of the correct
+loops are below it. Loops above `loop_max_sigma_trans` (4 cm) are dropped; they would add little
+information anyway.
+
 ### 6.3 Publishing the correction
 
 The VIO keeps running in its own drifting **odom** frame and never jumps. That is essential for
@@ -274,6 +321,9 @@ Libraries: **FBoW** (vocabulary tree, BoW transform), **OpenCV** (ORB, matching,
 | Normalized BoW score, recent-past exclusion, temporal consistency | `LoopCloser::process()` (M5) |
 | Verification: ratio-tested descriptor matches + EPnP-RANSAC + LM refinement | `LoopCloser::verify()` (M5) |
 | Pose graph (iSAM2, 6-DoF), Gaussian loop edges, `T_map_odom` | `LoopCloser::addLoopConstraint()`, `optimize()` (M5) |
+| Attitude factors (roll/pitch held to gravity) | `LoopCloser::addAttitude()` (M10) |
+| Loop covariance from PnP + depth uncertainty + length term; σ cap | `LoopCloser::verify()`, `loopNoise()` (M10) |
+| Loop covariance check against ground truth | `tools/analyze_loops.py` (`loops_within_3sigma`) |
 | Odometry + loop closure with REP-105 frames (map → odom → body) | `kestrel/slam_system.hpp` (M5) |
 | Loop audit against ground truth | `tools/analyze_loops.py` |
 | Map file (keyframes, descriptors, 3D points, pose graph), versioned | `kestrel/map/keyframe_map.hpp` (M6) |
@@ -296,6 +346,13 @@ Libraries: **FBoW** (vocabulary tree, BoW transform), **OpenCV** (ORB, matching,
 >    odometry edges (1 cm / 0.3° per keyframe) the graph simply bent to fit imprecise loops and
 >    nothing was ever rejected. Odometry edges that match the VIO's real short-term accuracy
 >    (2 mm / 0.06°) made those loops stand out: MH_01's online ATE went from 8.7 to 5.0 cm.
+> 5. *Measure what the alignment cannot hide* (M10). A 6-DoF graph tilted MH_02; only the
+>    4-DoF-aligned ATE showed it. Attitude factors fixed it (§6.2a).
+> 6. *Check a covariance against the truth before trusting it* (M10). The first PnP covariance
+>    was overconfident: 70 % of loops within 3σ instead of 99 %, and more imprecise loops got
+>    accepted. Fitting the missing length term against ground truth, then dropping loops whose
+>    σ says they are uncertain, made it consistent (median |e|/σ 1.53) and cut the loops off by
+>    > 0.2 m from 1.7 to 0.7 per 12-sequence run (§6.2b).
 
 ---
 

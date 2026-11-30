@@ -161,7 +161,7 @@ class LoopCloser {
     double voxel_size = 0.05, integration_ms = 0.0;
     std::size_t scans = 0;
     int appeared = 0, disappeared = 0, rebuilds = 0;
-    VoxelMap::Timing timing;  ///< of the last integration
+    VoxelMap::Timing timing;        ///< of the last integration
     VoxelMap::Timing timing_total;  ///< summed over all integrations (not rebuilds)
     std::size_t tracked_voxels = 0, stored_points = 0, tree_bytes = 0;
     double last_rebuild_s = 0.0;

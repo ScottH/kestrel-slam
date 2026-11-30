@@ -82,6 +82,24 @@ Metrics (`tools/evaluate.py`, evo):
   metric scale).
 * **RPE 1 m**: relative translation error over 1 m segments (drift per metre).
 
+## M10: voxel map time and memory (added 2026-11-30)
+
+`main` vs. this change, gpubox, two runs at a time (theory ch. 10 §8.1 lists the causes):
+
+| | MH_04 | MH_01 | V1_02 |
+|---|---|---|---|
+| Peak RAM | 1870 → **1059 MB** | 1403 → **960 MB** | 681 → **499 MB** |
+| RAM growth | 871 → **314 MB/min** | 278 → **248 MB/min** | 226 → **104 MB/min** |
+| Worst frame | 35.5 → **9.3 s** | 46.9 → **11.0 s** | 0.23 → 0.18 s |
+| Frame p99 | 363 → **207 ms** | 353 → **263 ms** | 187 → **130 ms** |
+| Rebuilds | 32–35 → **8–9 s** | 32 / 46 → **8 / 11 s** | (none) |
+| Integration median / p95 | — → **71 / 207 ms** | — → **57 / 147 ms** | — → **26 / 67 ms** |
+
+Map quality (`tools/voxel_report.py`): V1_02 precision 92.0 → 91.9 %, completeness 38.3 → 38.2 %;
+static-pair false changes room1→room2 18 → 14 events (0 regions), MH_01→MH_02 65 → 37 events
+(object-sized regions 0 → 0). The 15 ms integration target is not met in large halls; the
+remaining fixes are structural (submaps, hashed projective integration).
+
 ## M10: metrics beyond ATE (added 2026-11-30)
 
 `tools/regression_report.py` now prints a second table, **Drift, robustness, loops and

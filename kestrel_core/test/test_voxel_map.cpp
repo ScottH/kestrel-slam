@@ -292,10 +292,11 @@ TEST(VoxelMap, IntegrationTime) {
     total += map.lastIntegrationMs();
   }
   const auto& tm = map.lastTiming();
-  std::printf("[timing] %zu points per scan: %.1f ms per integration (mean of %d); last: rays %.1f, "
-              "update %.1f, changes %.1f, maintenance %.1f ms (%zu endpoints, %zu free cells)\n",
-              points, total / n, n, tm.rays_ms, tm.update_ms, tm.changes_ms, tm.maintenance_ms,
-              tm.endpoints, tm.free_cells);
+  std::printf(
+      "[timing] %zu points per scan: %.1f ms per integration (mean of %d); last: rays %.1f, "
+      "update %.1f, changes %.1f, maintenance %.1f ms (%zu endpoints, %zu free cells)\n",
+      points, total / n, n, tm.rays_ms, tm.update_ms, tm.changes_ms, tm.maintenance_ms,
+      tm.endpoints, tm.free_cells);
   EXPECT_LT(total / n, 200.0);  // loose: shared CI runners; the measured value is in the log
 }
 
@@ -314,10 +315,11 @@ TEST(VoxelMap, ChangeStateStaysSmallInAStaticScene) {
     if (i == 119) tracked_mid = map.trackedVoxels();
     free_cells = map.lastTiming().free_cells;
   }
-  std::printf("[memory] after 2 / 4 min: %zu / %zu voxels with change state (each scan touches "
-              "%zu); tree %zu nodes (%.1f MB); stored points %zu of %zu\n",
-              tracked_mid, map.trackedVoxels(), free_cells, map.treeNodes(),
-              map.treeBytes() / 1e6, map.storedPoints(), raw);
+  std::printf(
+      "[memory] after 2 / 4 min: %zu / %zu voxels with change state (each scan touches "
+      "%zu); tree %zu nodes (%.1f MB); stored points %zu of %zu\n",
+      tracked_mid, map.trackedVoxels(), free_cells, map.treeNodes(), map.treeBytes() / 1e6,
+      map.storedPoints(), raw);
   // Bounded: no growth with time in a static scene, and a small fraction of what one scan
   // touches (the old bookkeeping held every voxel ever touched).
   EXPECT_LT(map.trackedVoxels(), 1.3 * tracked_mid + 100);

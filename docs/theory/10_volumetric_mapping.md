@@ -208,6 +208,36 @@ options:
 
 ---
 
+### 8.1 Time and memory on a real hall (M10)
+
+The memory and latency metrics (benchmarks, M10) showed the voxel map was the bottleneck on
+EuRoC's machine hall (MH_04): **1.9 GB of RAM, growing 870 MB/min, and single frames stalled for
+up to 35 s** when a rebuild ran. Profiling one change at a time found five causes:
+
+| Cause | Fix |
+|---|---|
+| Change state (`Track`) for **every voxel a ray ever crossed**, mostly free space | Keep it only while a voxel's class is changing, or for 30 s after it became occupied (the neighbourhood test needs "established"); steady voxels read their state from the octree |
+| Three octree walks per touched voxel: classify, update, classify | One descent to the leaf, then OctoMap's own clamped `updateNodeLogOdds` in place |
+| `updateInnerOccupancy()` after every scan walked the whole tree | Every 10 scans, together with `prune()`, which merges identical (clamped) free space: 280 → 147 MB of octree |
+| One heap allocation per key in hash sets (~285 k free voxels per scan) fragmented the heap | Packed 48-bit keys in **reused** vectors, sorted and de-duplicated; rays cast on 8 threads, each a contiguous azimuth sector (rays of neighbouring sectors share voxels only near the camera) |
+| Rebuilds re-applied every scan **with change tracking**, so dwell never passed and millions of states were created and freed | Rebuild updates the octree only ("nothing changed in the world"); this alone took the heap's freed-but-held memory from ~650 MB to ~190 MB |
+
+What did not help, and why it is recorded: `malloc_trim()` (the free memory was scattered
+between live nodes, not in whole pages), and interleaving the rays across threads (every thread
+crossed the same space near the camera, so merging their key sets cost more than casting the
+rays on one thread).
+
+Results on gpubox, same load, MH_04: peak RAM **1870 → 1059 MB**, growth **871 → 314 MB/min**,
+rebuilds **32–35 → 8–9 s**, worst frame **35.5 → 9.3 s**, frame p99 **363 → 207 ms**,
+integration **71 ms** median. Map quality is unchanged: V1_02 precision 92 %, and static-pair
+false changes are down (MH_01→MH_02: 65 → 37 events).
+
+**Still open.** Integration is 26 ms (V1_02) to 71 ms (MH_04) against a 15 ms target, because
+a large hall's rays cross ~285 k free voxels per scan. A rebuild is still a stall of several
+seconds, since it re-integrates every scan. Both point to the structural remedies in the
+roadmap: keyframe-anchored submaps that move rigidly with loop corrections (no rebuild), and a
+projective integrator on hashed voxel blocks (SLAM Handbook §5.4.4).
+
 ## 9. Occupancy versus TSDF
 
 | | Occupancy (log-odds) | TSDF (truncated signed distance) [Curless96, Newcombe11, Oleynikova17] |

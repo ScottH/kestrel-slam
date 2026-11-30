@@ -504,7 +504,11 @@ aliasing: repetitive corridors/aisles).
       `/map/stats`, a top-down **Map** panel and a **Map** plot; `tools/render_map.py` pictures
 - [ ] Depth source selection: laser-on depth in interleave mode, passive otherwise (with the
       Gemini node, M9)
-- [ ] Faster integration (M10): coarser voxels / depth step, or a GPU / hashed-voxel library
+- [x] Faster, bounded integration (M10): change state only for changing voxels, one octree
+      descent per voxel, periodic pruning, sorted key vectors, sector-parallel rays, no change
+      tracking in rebuilds. MH_04: 1.9 → 1.1 GB, rebuild 35 → 9 s (theory ch. 10 §8.1)
+- [ ] Integration ≤ 15 ms in large halls (now 26–71 ms median): hashed projective integration
+      (below) or submaps
 - [ ] Grazing-angle stripes in the grid along distant walls
 - [ ] **Object-level changes**: cluster appeared/disappeared voxels into objects; one persistence
       state per cluster; prune the cluster's map points together (no "half pallets") (📖 HB
@@ -696,9 +700,9 @@ of guessing.
         map MB per m²
   - [x] report every sequence, including failures (failed runs are rows)
   - [ ] Pareto plots for the parameter sweeps
-- [ ] **Found by the new metrics**: voxel rebuild stalls of up to 67 s; memory growth up to
-      840 MB/min (voxel change tracking ~75 %); 6-DoF pose graph tilts MH_02 (4-DoF ATE SLAM
-      7.5 cm vs. VIO 5.3 cm); returns to a place without any loop on 4 of 12 sequences
+- [ ] **Found by the new metrics**: voxel rebuild stalls (now 35 → 9 s; submaps for the rest);
+      memory growth (MH_04 871 → 314 MB/min); 6-DoF pose graph tilts MH_02 (fixed with attitude
+      factors); returns to a place without any loop on 4 of 12 sequences
 - [ ] Latency control: cap iSAM2 relinearization / iterations; thread priorities so mapping and
       voxels never starve tracking (📖 HB §11.4.1, p. 327; §7.2.4, p. 197)
 - [ ] IMU intrinsic model (scale / misalignment, Kalibr) on D2; compare ATE (📖 HB §11.1.1, p. 306)

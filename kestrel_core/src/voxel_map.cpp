@@ -172,7 +172,9 @@ void VoxelMap::maintain() {
 #endif
 }
 
-std::size_t VoxelMap::trackedVoxels() const { return tracks_->map.size(); }
+std::size_t VoxelMap::trackedVoxels() const {
+  return tracks_->map.size();
+}
 
 std::size_t VoxelMap::storedPoints() const {
   std::size_t n = 0;
@@ -180,9 +182,13 @@ std::size_t VoxelMap::storedPoints() const {
   return n;
 }
 
-std::size_t VoxelMap::treeNodes() const { return tree_->size(); }
+std::size_t VoxelMap::treeNodes() const {
+  return tree_->size();
+}
 
-std::size_t VoxelMap::treeBytes() const { return tree_->memoryUsage(); }
+std::size_t VoxelMap::treeBytes() const {
+  return tree_->memoryUsage();
+}
 
 std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam,
                                          const std::vector<cv::Point3f>& points_cam, bool events) {
@@ -230,7 +236,7 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
   }
   std::sort(by_angle.begin(), by_angle.end(), [](const auto& a, const auto& b) {
     if (a.first != b.first) return a.first < b.first;
-    return a.second[0] != b.second[0] ? a.second[0] < b.second[0]
+    return a.second[0] != b.second[0]   ? a.second[0] < b.second[0]
            : a.second[1] != b.second[1] ? a.second[1] < b.second[1]
                                         : a.second[2] < b.second[2];
   });
@@ -268,7 +274,8 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
   };
   {
     std::vector<std::future<void>> jobs;
-    for (std::size_t c = 1; c < kRayChunks; ++c) jobs.push_back(std::async(std::launch::async, cast, c));
+    for (std::size_t c = 1; c < kRayChunks; ++c)
+      jobs.push_back(std::async(std::launch::async, cast, c));
     cast(0);
     for (auto& j : jobs) j.get();
   }

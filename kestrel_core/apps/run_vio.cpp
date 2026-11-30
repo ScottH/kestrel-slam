@@ -39,6 +39,7 @@
 //   <output_dir>/changes.txt       every confirmed change: t x y z appeared(1)/disappeared(0)
 // Score with:  tools/evaluate.py <output_dir>
 
+#include <malloc.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -453,6 +454,8 @@ int main(int argc, char** argv) {
         << ",\n  \"solve_ms_p95\": " << percentile(solve_ms, 0.95)
         << ",\n  \"solve_ms_p99\": " << percentile(solve_ms, 0.99)
         << ",\n  \"rss_peak_mb\": " << peakResidentMb() << ",\n  \"rss_end_mb\": " << residentMb()
+        << ",\n  \"heap_in_use_mb\": " << static_cast<double>(mallinfo2().uordblks) / 1e6
+        << ",\n  \"heap_free_mb\": " << static_cast<double>(mallinfo2().fordblks) / 1e6
         << ",\n  \"rss_growth_mb_per_min\": " << rss_growth_mb_per_min
         << ",\n  \"first_estimate_after_s\": "
         << (first_estimate_t < 0 ? -1.0 : first_estimate_t - t_first)

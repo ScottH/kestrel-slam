@@ -30,6 +30,14 @@
 //   * the 2-D grid for Nav2 (§7): columns of the height band above an estimated floor,
 //   * rebuilding after large loop corrections (§8): every integrated scan is kept as a small
 //     cloud in its camera frame and re-integrated at the corrected poses.
+//
+// Bounded memory and time (M10, found by the memory/latency metrics): change-detection state is
+// kept only for voxels whose class CHANGED recently, not for every voxel a ray ever crossed
+// (that was ~75 % of Kestrel's memory, growing ~700 MB/min on EuRoC); steady voxels take their
+// confirmed state from the octree itself. OctoMap prunes identical (clamped) free space into
+// large nodes, inner nodes are refreshed periodically instead of after every scan (that walk
+// grew with the map), and scans are reduced to one point per half-voxel before integration and
+// storage.
 
 #pragma once
 
@@ -104,18 +112,44 @@ class VoxelMap {
   double resolution() const { return config_.voxel_size_m; }
   std::size_t scans() const { return scans_.size(); }
   double lastIntegrationMs() const { return last_ms_; }
+
+  /// Where the last integration's time went, and how big the bookkeeping is.
+  struct Timing {
+    double rays_ms = 0, update_ms = 0, changes_ms = 0, maintenance_ms = 0;
+    std::size_t points = 0, endpoints = 0, free_cells = 0;
+  };
+  const Timing& lastTiming() const { return timing_; }
+  /// Sums over all integrations (divide by scans() for means).
+  const Timing& totalTiming() const { return total_; }
+  /// Voxels with change-detection state (only those whose class changed recently).
+  std::size_t trackedVoxels() const;
+  /// Points kept for rebuilds, over all stored scans.
+  std::size_t storedPoints() const;
+  /// Octree nodes (after pruning) and the octree's memory [bytes].
+  std::size_t treeNodes() const;
+  std::size_t treeBytes() const;
+
+  /// One point per cell of size `cell` (the first): a depth image has many pixels per voxel far
+  /// away; integration keys endpoints by voxel anyway, so the duplicates only cost time and memory.
+  static std::vector<cv::Point3f> reduceCloud(const std::vector<cv::Point3f>& points, double cell);
   int appeared() const { return appeared_; }
   int disappeared() const { return disappeared_; }
 
  private:
+  /// A stored scan for rebuild(): points in millimetres (int16, ±32 m; farther points keep
+  /// their direction at 32 m, which is all free-space clearing beyond the range limit needs).
+  /// Half the memory of floats, ~1 mm quantization against centimetre voxels.
   struct Scan {
     int id;
     gtsam::Pose3 T_map_cam;
-    std::vector<cv::Point3f> points;
+    std::vector<cv::Vec3s> points_mm;
+    std::vector<cv::Point3f> points() const;
   };
   std::vector<ChangeEvent> apply(double t, const gtsam::Pose3& T_map_cam,
                                  const std::vector<cv::Point3f>& points, bool events);
   bool nearSurface(const octomap::OcTreeKey& key, double t, bool established) const;
+  /// Refreshes inner nodes and prunes identical children (every few scans, and before saving).
+  void maintain();
 
   MappingConfig config_;
   std::unique_ptr<octomap::OcTree> tree_;
@@ -125,6 +159,13 @@ class VoxelMap {
   std::vector<Scan> scans_;
   octomap::KeySet pending_;  ///< confirmed free, "disappeared" not reported yet
   double last_ms_ = 0.0;
+  Timing timing_, total_;
+  // Per-scan key buffers, REUSED across scans (packed 48-bit keys, sorted + unique): one heap
+  // allocation per key in hash sets fragmented the heap (MH_04: 865 MB freed but kept by malloc).
+  static constexpr std::size_t kRayChunks = 8;
+  std::vector<uint64_t> ray_free_[kRayChunks], ray_occupied_[kRayChunks], merged_free_,
+      merged_occupied_;
+  int scans_since_maintenance_ = 0;
   int appeared_ = 0, disappeared_ = 0;
 };
 

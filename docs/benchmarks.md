@@ -82,6 +82,50 @@ Metrics (`tools/evaluate.py`, evo):
   metric scale).
 * **RPE 1 m**: relative translation error over 1 m segments (drift per metre).
 
+## M10: metrics beyond ATE (added 2026-11-30)
+
+`tools/regression_report.py` now prints a second table, **Drift, robustness, loops and
+resources**, defined in `tools/metrics.py` (SLAM Handbook §II.3 and §18.8: judge a system from
+several perspectives, not by one aligned ATE). Single runs, gpubox, 12 parallel jobs (timing
+includes the shared load), commit before any M10 fix:
+
+| Sequence | ATE 4-DoF VIO | ATE 4-DoF SLAM | Drift 5 m | Drift 5 m | Tracking | Loop precision | Loop recall | Revisits found | ms p99 | ms max | Peak RAM | RAM growth |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| tumvi_room1 | 0.096 m | 0.022 m | 0.80 % | 0.145 °/m | 100 % | 1.000 | 0.15 | 0.88 | 349 | 446 | 750 MB | 153 MB/min |
+| tumvi_room4 | 0.049 | 0.043 | 0.76 | 0.232 | 100 | 1.000 | 0.13 | 0.86 | 323 | **6 345** | 653 | 136 |
+| tumvi_room6 | 0.073 | 0.019 | 0.69 | 0.192 | 100 | 0.983 | 0.15 | 1.00 | 367 | 438 | 728 | 136 |
+| euroc_MH_01 | 0.071 | 0.031 | 1.63 | 0.086 | 100 | 0.984 | 0.09 | 1.00 | 478 | **58 230** | 1 422 | 250 |
+| euroc_MH_02 | 0.053 | **0.075** | 0.86 | 0.075 | 100 | 1.000 | 0.06 | 0.75 | 509 | 772 | 1 335 | 310 |
+| euroc_MH_04 | 0.081 | 0.074 | 2.20 | 0.117 | 100 | 0.939 | 0.11 | 1.00 | 546 | **55 006** | 1 893 | **844** |
+| **mean (12)** | 0.088 | 0.040 | 1.32 | 0.151 | 100 | 0.992 | 0.13 | 0.90 | 409 | 20 493 | 1 107 | 311 |
+
+What the new columns found that the old table hid:
+
+1. **Stalls of up to a minute.** The voxel map's full rebuild after a loop correction (theory
+   ch. 10 §8) re-integrates every stored scan, at ~260 ms each: 211 scans took 55 s (MH_03),
+   261 scans 67 s. The cost grows with the map, without bound. → faster voxel map (M8/M10).
+2. **Unbounded memory.** RAM grows 130–840 MB per minute. An ablation on MH_04 attributes it:
+   | MH_04 | Peak RAM | Growth |
+   |---|---:|---:|
+   | everything on | 1 869 MB | 867 MB/min |
+   | voxel map off | 498 | 158 |
+   | persistence off | 1 890 | 885 |
+   | loop closure (and with it the maps) off | 265 | 16 |
+
+   The voxel map's per-voxel change tracking is ~75 % of it: it keeps a record for every voxel
+   any ray passed through. Weeks of operation need this bounded. → M8/M10.
+3. **The pose graph tilts the map on MH_02.** With yaw + translation alignment only, SLAM is
+   *worse* than the odometry (7.5 vs. 5.3 cm), while the SE(3)-aligned ATE (2.6 cm) hid it by
+   rotating roll and pitch away. The 6-DoF pose graph lets loop edges pull roll/pitch, which the
+   VIO observes from gravity (theory ch. 08's pitfall list). → loop closure robustness (M5).
+4. **Loop recall.** 13 % of the keyframes that truly revisit a place get a verified loop. That is
+   by design (temporal consistency, one verification at a time), but **revisits found** (returns
+   with at least one loop) is only 75 % on MH_02/03/05 and V1_02. Some returns are missed
+   entirely.
+
+Drift over 5 m: 0.7–0.9 % on TUM-VI, 0.9–2.4 % on EuRoC; tracking 99.9–100 % everywhere (the few
+missing frames are before initialization).
+
 ## M8: dense voxel map and change detection
 
 `tools/voxel_report.py` and the 12-sequence regression on gpubox (i7-12700K), 2026-11-29.

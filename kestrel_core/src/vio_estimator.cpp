@@ -444,7 +444,10 @@ void VioEstimator::addVisualFactors(const FeatureFrame& frame, int k, const gtsa
     // observe, and the reported covariance became overconfident (yaw σ shrank below its
     // initial prior on the synthetic circle, test_vio_estimator). A relative prior carries no
     // gauge information.
-    if (const auto p_c = rig_->triangulate(cand->second.z)) {
+    const auto p_c = config_.estimator.landmark_prior_relative
+                         ? rig_->triangulate(cand->second.z)
+                         : std::optional<gtsam::Point3>();
+    if (p_c) {
       const gtsam::Point3 p_b = T_b_c.transformFrom(*p_c);
       graph->emplace_shared<RelativePointPrior>(X(cand->second.keyframe), l, p_b,
                                                 landmark_prior_noise_);

@@ -105,6 +105,10 @@ struct EstimatorConfig {
   double init_velocity_sigma = 0.1;      ///< prior on the start velocity [m/s] (static start)
   double init_accel_bias_sigma = 0.1;    ///< prior on the start accelerometer bias [m/s²]
   double init_gyro_bias_sigma = 0.01;    ///< prior on the start gyro bias [rad/s]
+  /// The weak (5 m) safety prior on each new landmark: RELATIVE to the keyframe that first saw
+  /// it (true), or in the world frame (false, the M3–M9 behaviour). World-frame priors add up to
+  /// absolute position/yaw information VIO does not have: the covariance became overconfident.
+  bool landmark_prior_relative = true;
 };
 
 /// Short-term dynamic-object handling.

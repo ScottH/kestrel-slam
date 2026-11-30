@@ -321,6 +321,7 @@ class KestrelNode : public rclcpp::Node {
     {
       std::lock_guard<std::mutex> lock(queue_mutex_);
       frames_.push_back(std::move(f));
+      ++frames_received_;
       // Live: never fall further behind than max_queue_frames; drop the OLDEST frames (the
       // newest are what the robot needs). Replay (deterministic): never drop.
       while (max_queue_ > 0 && static_cast<int>(frames_.size()) > max_queue_) {
@@ -343,6 +344,7 @@ class KestrelNode : public rclcpp::Node {
       if (!imu_.empty() && s.t <= imu_.back().t) return;  // duplicates / out of order
       if (imu_frame_.empty()) imu_frame_ = m->header.frame_id;
       imu_.push_back(s);
+      ++imu_received_;
       last_input_ = SteadyClock::now();
     }
     queue_cv_.notify_all();
@@ -741,6 +743,8 @@ class KestrelNode : public rclcpp::Node {
       };
       std::ofstream(dir / "node_stats.json")
           << "{\n  \"frames\": " << frame_ms_.size()
+          << ",\n  \"frames_received\": " << frames_received_
+          << ",\n  \"imu_received\": " << imu_received_
           << ",\n  \"dropped_frames\": " << dropped_frames_
           << ",\n  \"laser_frames_skipped\": " << laser_skipped_
           << ",\n  \"frame_ms_median\": " << pct(0.5) << ",\n  \"frame_ms_p95\": " << pct(0.95)
@@ -856,6 +860,7 @@ class KestrelNode : public rclcpp::Node {
   std::string imu_frame_;
   SteadyClock::time_point last_input_{};
   int dropped_frames_ = 0;
+  long frames_received_ = 0, imu_received_ = 0;
   bool stop_ = false, busy_ = false;
   std::thread worker_;
 

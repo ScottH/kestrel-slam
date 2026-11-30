@@ -176,6 +176,15 @@ Results on the CI clip (TUM-VI room1, 40 s, 20 Hz stereo, 200 Hz IMU, gpubox i7-
 | processing per frame | 13.4 | 45.1 | 74 |
 | latency, frame arrival → result | 16.7 | 48.1 | 217 |
 
+**No lost input.** A reliable publisher keeps only `depth` unacknowledged messages. With the
+bag player's default (a short history), a node that is starved for ~50 ms on a loaded machine
+loses 200 Hz IMU samples: the player overwrites them before they are delivered. That made the
+exact check flaky: on a 20-thread machine at load 90, 8 of 7989 IMU samples were lost and the
+trajectory diverged by micrometres from the 13th frame on. It happened in CI too, and on `main`.
+`bag.launch.py` therefore plays with deep reliable histories (`config/replay_qos.yaml`). The node
+reports what it received (`node_stats.json`), and the check fails if anything is missing. With
+the deep histories, three exact replays at load 90–121 were all byte-identical.
+
 Latency is measured from the frame's arrival at the node to its result, so it includes queueing.
 In deterministic mode it is higher (p50 64 ms) because loop closure and the voxel map run inline.
 

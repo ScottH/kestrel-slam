@@ -263,6 +263,14 @@ def nav2_load(grid_yaml, failures):
     return result
 
 
+def bag_counts(bag):
+    """Message count per topic, from `ros2 bag info`."""
+    import re
+    out = subprocess.run(['ros2', 'bag', 'info', str(bag)], capture_output=True, text=True).stdout
+    return {m.group(1): int(m.group(2))
+            for m in re.finditer(r'Topic: (\S+) \| Type: \S+ \| Count: (\d+)', out)}
+
+
 def check_tf(parents, failures):
     for child, ps in parents.items():
         if len(ps) > 1:
@@ -366,6 +374,18 @@ def main() -> int:
         elif (not exact and a.mode == 'deterministic'  # live: ~/load_map restarts the session
               and node > max(off * (1 + ATE_RELATIVE), off + ATE_ABSOLUTE_M)):
             failures.append(f'ATE {name}: node {node:.3f} m vs. run_vio {off:.3f} m')
+    received = None
+    if (ros / 'node_stats.json').exists():
+        stats = json.loads((ros / 'node_stats.json').read_text())
+        counts = bag_counts(bag)
+        received = {'imu': (stats.get('imu_received'), counts.get('/camera/gyro_accel/sample')),
+                    'frames': (stats.get('frames_received'),
+                               counts.get('/camera/left_ir/image_raw'))}
+        # Lost input would make a replay differ from run_vio for reasons that are not the
+        # algorithm's (e.g. a starved node on a loaded machine).
+        for what, (got, sent) in received.items():
+            if a.mode == 'deterministic' and got is not None and sent and got < sent:
+                failures.append(f'the node received {got} of {sent} {what} messages')
     nav2 = nav2_load(ros / 'grid.yaml', failures) if (ros / 'grid.yaml').exists() else 'no grid'
     calibration_error = None
     if a.calibration == 'camera_info' and (ros / 'node_stats.json').exists():
@@ -377,7 +397,7 @@ def main() -> int:
 
     report = {'dataset': a.dataset, 'bag': str(bag), 'rate': a.rate, 'wall_s': wall,
               'mode': a.mode, 'accuracy_ate_m': accuracy, 'services': services,
-              'nav2_map_server': nav2,
+              'nav2_map_server': nav2, 'received': received,
               'calibration_max_error': calibration_error,
               'calibration': a.calibration, 'files': identical, **summary,
               'failures': failures, 'passed': not failures}
@@ -392,6 +412,9 @@ def main() -> int:
     lines += [f"| {n} | {o if o is None else f'{o:.4f}'} | {r if r is None else f'{r:.4f}'} |"
               for n, (o, r) in accuracy.items()]
     lines += ['', f'Nav2 map_server with the node\'s `grid.yaml`: {nav2}.']
+    if received:
+        lines += ['', 'Received by the node: ' + ', '.join(
+            f'{w} {got}/{sent}' for w, (got, sent) in received.items()) + '.']
     if services is not None:
         reloc = services['relocalized_after_frames']
         lines += ['', f"Services (live): save_map {'ok' if services['save'] else 'FAILED'}, "

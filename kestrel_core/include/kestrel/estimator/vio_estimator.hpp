@@ -102,6 +102,17 @@ class VioEstimator {
   /// Latest keyframe state and bias (valid once a keyframe exists).
   const gtsam::NavState& keyframeState() const { return kf_state_; }
   const gtsam::imuBias::ConstantBias& bias() const { return kf_bias_; }
+  /// Everything needed to compute the newest keyframe's covariance ELSEWHERE (another thread):
+  /// the window's factors, including the smoother's marginalization priors, and the current
+  /// estimate. Copies pointers and values only (a few ms); see computeKeyframeCovariance().
+  struct CovarianceInput {
+    gtsam::NonlinearFactorGraph graph;
+    gtsam::Values values;
+    gtsam::Key pose_key, velocity_key, bias_key;
+    double t = 0.0;
+    gtsam::NavState state;
+  };
+  std::optional<CovarianceInput> covarianceInput() const;
   double keyframeTime() const { return kf_time_; }
 
   /// Current estimates of all landmarks in the window, as (track id, world position). Computes
@@ -162,6 +173,7 @@ class VioEstimator {
   double kf_time_ = 0.0;
   gtsam::NavState kf_state_;
   gtsam::imuBias::ConstantBias kf_bias_;
+  int kf_index_ = 0;  ///< index k of the newest keyframe's variables X(k), V(k), B(k)
 
   /// Observations added at the latest keyframe, kept for the post-solve outlier check.
   struct Observation {

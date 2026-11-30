@@ -194,6 +194,40 @@ anchored by the prior, and at start-up by fixing the first pose's position and y
 closure pose graph ([Ch. 08](08_place_recognition_and_loop_closure.md)) works in exactly these
 four unobservable dimensions, which is why its corrections never fight the VIO.
 
+### 6.1 A test that catches fake information (found in Kestrel)
+
+The covariance of the newest keyframe says what the estimator believes it knows. On the
+synthetic circle the start prior fixes yaw to σ = 0.57°. Nothing afterwards measures absolute
+yaw, so **yaw σ may never fall below 0.57°**. `test_vio_estimator`
+(`CovarianceShowsWhatVioCanAndCannotObserve`) checks this at every keyframe.
+
+When the test was first written it failed: yaw σ shrank to 0.56°, and position σ grew too
+slowly. The cause was not FEJ but simpler. Every new landmark carried a weak "safety" prior
+(σ = 5 m) **in the world frame**, against an indeterminate system when a point ends up behind the
+camera. One such prior is harmless. Hundreds of them anchor the window's absolute position and
+yaw, which VIO cannot observe. The fix keeps the safety and drops the fake information: the
+prior is now **relative** to the keyframe that first saw the landmark ("within ~5 m of where
+keyframe k saw it"), which carries no gauge information. With it, yaw σ grows from 0.58° to
+0.62° over 20 m, consistent with the true yaw error of ~0.1°. Position σ grows from 2.5 to
+3.8 cm, and the actual error stays within 3σ at more than 90 % of the keyframes.
+
+Lesson: priors on *every* landmark are not "weak" in aggregate. Put a gauge-free version
+(relative to a pose) where a safety prior is needed.
+
+### 6.2 Computing the covariance without slowing tracking
+
+iSAM2 returns marginals cheaply only for variables at the root of its Bayes tree. The fixed-lag
+smoother orders the variables it will marginalize next first, so the newest keyframe is often
+not at the root. Asking iSAM2 for its 15×15 marginal took ~50 ms per keyframe, as long as the
+tracking itself. Kestrel therefore takes a **snapshot** instead
+(`VioEstimator::covarianceInput()`): the window's factors, including the marginalization
+priors, and the current estimate, which costs only pointer copies. Another thread
+(`computeKeyframeCovariance()`) then re-eliminates it with the newest pose, velocity and bias
+ordered **last**. Their joint marginal falls out of the root: ~20 ms, off the tracking thread.
+The ROS node propagates that covariance to IMU rate with the Jacobians of the same
+preintegration it uses for the pose: Σ = H₁ Σ_kf H₁ᵀ + H₂ Σ_bias H₂ᵀ + Q (see
+[ros.md](../ros.md) §2).
+
 ---
 
 ## 7. Stereo-inertial initialization

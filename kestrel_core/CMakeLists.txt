@@ -57,6 +57,7 @@ add_library(kestrel_core
   src/dynamic_overlay.cpp
   src/feature_tracker.cpp
   src/imu.cpp
+  src/keyframe_covariance.cpp
   src/keyframe_map.cpp
   src/loop_closer.cpp
   src/odometry.cpp

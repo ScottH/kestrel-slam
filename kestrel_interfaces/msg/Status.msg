@@ -24,3 +24,11 @@ int32 changes_appeared
 int32 changes_disappeared
 int32 map_points_alive
 int32 map_points_pruned
+
+# Uncertainty of the newest keyframe (1σ, odom frame), from the VIO window's marginal covariance
+# (computed off the tracking thread every covariance_period_s). Position and yaw grow with
+# travel (unobservable for VIO); tilt stays bounded by gravity. 0 until available.
+float64 position_sigma_m
+float64 yaw_sigma_deg
+float64 tilt_sigma_deg
+float64 covariance_ms

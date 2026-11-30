@@ -232,6 +232,7 @@ void visit(V& v, EstimatorConfig& c) {
   v.field("init_velocity_sigma", c.init_velocity_sigma);
   v.field("init_accel_bias_sigma", c.init_accel_bias_sigma);
   v.field("init_gyro_bias_sigma", c.init_gyro_bias_sigma);
+  v.field("landmark_prior_relative", c.landmark_prior_relative);
 }
 
 template <class V>

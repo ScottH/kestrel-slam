@@ -200,6 +200,42 @@ visualization_msgs::msg::MarkerArray poseGraphMarkers(
 
 namespace {
 
+std::array<double, 36> toRowMajor(const gtsam::Matrix& M) {
+  std::array<double, 36> out{};
+  for (int r = 0; r < 6; ++r) {
+    for (int c = 0; c < 6; ++c) out[static_cast<std::size_t>(6 * r + c)] = M(r, c);
+  }
+  return out;
+}
+
+}  // namespace
+
+std::array<double, 36> poseCovarianceToRos(const gtsam::Matrix& cov_body,
+                                           const gtsam::Pose3& T_parent_body,
+                                           const gtsam::Pose3& T_base_body) {
+  // ξ_base = Ad(T_base_body) ξ_body: T_body·Exp(ξ_body)·T_body_base = T_base·Exp(ξ_base).
+  const gtsam::Matrix6 A = T_base_body.AdjointMap();
+  const gtsam::Matrix6 cov_base = A * cov_body * A.transpose();
+  // Base-frame [δθ, δp] → parent-frame axes, then reorder to ROS [position, rotation].
+  const gtsam::Matrix3 R = (T_parent_body * T_base_body.inverse()).rotation().matrix();
+  gtsam::Matrix6 M = gtsam::Matrix6::Zero();
+  M.block<3, 3>(0, 3) = R;  // position ← δp
+  M.block<3, 3>(3, 0) = R;  // rotation ← δθ
+  return toRowMajor(M * cov_base * M.transpose());
+}
+
+std::array<double, 36> twistCovarianceToRos(const gtsam::Matrix& cov_v_body,
+                                            const gtsam::Matrix& cov_w_body,
+                                            const gtsam::Pose3& T_base_body) {
+  const gtsam::Matrix3 R = T_base_body.rotation().matrix();
+  gtsam::Matrix6 C = gtsam::Matrix6::Zero();
+  C.topLeftCorner<3, 3>() = R * cov_v_body * R.transpose();
+  C.bottomRightCorner<3, 3>() = R * cov_w_body * R.transpose();
+  return toRowMajor(C);
+}
+
+namespace {
+
 kestrel::CameraIntrinsics intrinsicsFromInfo(const sensor_msgs::msg::CameraInfo& info,
                                              std::size_t n_dist) {
   if (info.k[0] <= 0.0 || info.k[4] <= 0.0) {

@@ -60,7 +60,7 @@ docker compose run --rm slam --bag /data/bags/tumvi_room1 \
 
 | Topic | Type | Rate | What |
 |-------|------|------|------|
-| `/odom` + TF `odom → base_link` | `nav_msgs/Odometry` | IMU rate (200 Hz) | latest keyframe state integrated forward with the IMU; twist in `base_link` |
+| `/odom` + TF `odom → base_link` | `nav_msgs/Odometry` | IMU rate (200 Hz) | latest keyframe state integrated forward with the IMU; twist in `base_link`; **covariance** (below) |
 | TF `map → odom` | | frame rate | drift correction from loop closure; only once localized |
 | `/map` | `nav_msgs/OccupancyGrid` | ≤ 0.5 Hz, **latched** | the 2D grid for Nav2 (theory ch. 10 §7) |
 | `~/pose` | `geometry_msgs/PoseStamped` | frame rate | `base_link` in `map` |
@@ -73,6 +73,23 @@ docker compose run --rm slam --bag /data/bags/tumvi_room1 \
 | `~/status` | `kestrel_interfaces/Status` | every frame | health: initialized / localized / reset, tracking, timing, latency, backlog, map size |
 
 `~` is the node name, `/kestrel`. The clouds are computed only while someone subscribes.
+
+### Odometry covariance
+
+`/odom` carries an honest covariance: the VIO window's marginal covariance of the newest
+keyframe, propagated to IMU rate. The keyframe covariance is computed off the tracking thread
+every `covariance_period_s` (0.5 s, ~20 ms each, theory ch. 06 §6.2) and carried forward with the
+preintegration Jacobians: Σ = H₁ Σ_kf H₁ᵀ + H₂ Σ_bias H₂ᵀ + Q_preint. The node then moves it to
+`base_link` (adjoint of `base_link ← IMU`) and expresses it in ROS's convention: odom-frame axes,
+order `[x y z roll pitch yaw]`. The twist covariance is the velocity marginal in `base_link`,
+plus one gyro sample's white noise for the angular rate. Before the first covariance is
+available, `pose.covariance[0] = −1` (ROS: unknown).
+
+What to expect: **position and yaw σ grow** with distance (unobservable for VIO); **roll and
+pitch stay small** (gravity). On the 40 s CI clip: position σ 0.3 → 2.8 cm, yaw σ 0.3 → 0.65°.
+`~/status` shows `position_sigma_m`, `yaw_sigma_deg`, `tilt_sigma_deg` (Foxglove plot
+"Uncertainty"). A `robot_localization` EKF fusing `/odom` with wheel odometry needs these
+numbers to weigh the two.
 
 ### Services
 
@@ -110,6 +127,7 @@ All parameters are listed with `--help`. The important ones:
 | `odom_source` | `imu` (`frame` in the bag launch) | `/odom` at the IMU rate, or once per frame |
 | `max_queue_frames` | 10 | live: if processing falls behind, the oldest frames are dropped (counted in `~/status`) |
 | `imu_wait_s` | 0 live, 0.02 replay | how far past a frame the IMU must reach before the frame is processed |
+| `covariance_period_s` | 0.5 | recompute the odometry covariance this often (0: off, `/odom` reports unknown) |
 | `reliable_input` | `true` (`false` live) | reliable subscriptions for bags; best-effort accepts any driver QoS |
 | `load_map`, `map_save_path`, `save_map_on_exit` | | multi-session maps (M6) |
 | `output_dir` | | on shutdown, write the same files as `run_vio` (trajectories, loops, grid) |
@@ -203,8 +221,6 @@ In deterministic mode it is higher (p50 64 ms) because loop closure and the voxe
 * **Laser interleave:** filtering by metadata is implemented, with the key taken from the driver
   source (`frame_laser_power`). It still needs a real interleave recording to confirm that zero
   tracks land on the laser dots.
-* **Odometry covariance:** not filled in yet. Honest covariances from the smoother's marginals are
-  a roadmap item (M9, from the SLAM Handbook review).
 * **`camera_info` calibration** assumes raw (unrectified) IR images with K and D. The Gemini
   driver's factory calibration is a starting point; Kalibr (D1/D2) is better.
 * **Field test F2** (Nav2 driving goals on the robot) needs the robot.

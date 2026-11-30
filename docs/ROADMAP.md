@@ -657,8 +657,11 @@ of guessing.
 - [x] `slam` compose service (camera → SLAM live, or `--bag`)
 - [x] `tools/asl_to_bag.py`: any EuRoC / TUM-VI sequence as a Gemini-layout bag
 - [x] Found and fixed on the way: relocalization logged through a dangling pointer (M6)
-- [ ] Honest `Odometry` covariance (from the smoother's marginals) and a health / degeneracy
-      flag on `~/status`, so Nav2 knows when to slow down (📖 HB §11.3.3, p. 325–326)
+- [x] Honest `Odometry` covariance (the smoother's marginals, off the tracking thread, propagated
+      to IMU rate) on `/odom` and `~/status` (σ position / yaw / tilt) (📖 HB §11.3.3, p. 325–326)
+- [ ] Degeneracy flag on `~/status` (M3 observability monitor)
+- [x] Found on the way: world-frame landmark priors gave the VIO fake yaw/position information
+      (covariance overconfident); now relative to the first keyframe (theory ch. 06 §6.1)
 - [ ] Calibration-health monitor: trend of the stereo rectified-row residual and a windowed
       camera–IMU extrinsic estimate with a strong prior, enabled only under enough excitation;
       alerts, never updates silently (📖 HB §II.2.3, p. 190–191; §11.4.2, p. 329)

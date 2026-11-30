@@ -19,6 +19,7 @@
 #include <opencv2/features2d.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/video/tracking.hpp>
+#include <optional>
 #include <stdexcept>
 
 #include "kestrel/common/logging.hpp"
@@ -298,13 +299,13 @@ void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) 
                      T_map_match * T_mb_qb * query.T_odom_body.inverse()};
   // Forget hypotheses older than 10 s: the odometry between them would carry too much drift.
   while (!hypotheses_.empty() && h.t - hypotheses_.front().t > 10.0) hypotheses_.pop_front();
-  const Hypothesis* agreeing = nullptr;
+  std::optional<Hypothesis> agreeing;  // a copy: hypotheses_ is cleared below
   for (const auto& o : hypotheses_) {
     const gtsam::Pose3 d = o.T_map_odom.between(h.T_map_odom);
     if (h.t - o.t >= config_.reloc_min_separation_s &&
         d.translation().norm() < config_.reloc_agreement_m &&
         gtsam::Rot3::Logmap(d.rotation()).norm() * 180.0 / M_PI < config_.reloc_agreement_deg) {
-      agreeing = &o;
+      agreeing = o;
       break;
     }
   }
@@ -333,7 +334,8 @@ void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) 
        gtsam::Vector3::Constant(config_.loop_sigma_trans))
           .finished();
   std::vector<LoopEvent> events;
-  for (const Hypothesis* x : {agreeing, &h}) {
+  const Hypothesis& first = *agreeing;
+  for (const Hypothesis* x : {&first, &h}) {
     graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
         K(x->match_id), K(x->query_id), x->T_match_query,
         gtsam::noiseModel::Diagonal::Sigmas(loop_sigmas));

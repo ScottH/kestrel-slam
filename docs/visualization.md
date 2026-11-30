@@ -4,6 +4,14 @@ Kestrel streams its internals through the [Foxglove SDK](https://github.com/foxg
 (MIT), so you can **watch a run live** or **record it to an MCAP file** and scrub through it
 later. No ROS is needed: the messages use Foxglove's built-in types.
 
+## From the ROS node
+
+With the ROS node (`docker compose run --rm slam foxglove:=true`, or `--bag`), the node's ROS
+topics reach Foxglove through `foxglove_bridge`: map, voxels, changes, path, pose graph,
+landmarks and `~/status`. Import `tools/foxglove/kestrel_ros_layout.json` for them; see
+[ros.md](ros.md) §5. The rest of this page describes `run_vio`'s own, more detailed stream:
+features in the image, the window factor graph, and ground-truth error.
+
 ## Live
 
 ```bash

@@ -11,8 +11,22 @@
 
   <depend>rclcpp</depend>
   <depend>rclcpp_components</depend>
+  <depend>builtin_interfaces</depend>
+  <depend>geometry_msgs</depend>
+  <depend>message_filters</depend>
+  <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>visualization_msgs</depend>
   <depend>kestrel_core</depend>
   <depend>kestrel_interfaces</depend>
+  <!-- Optional, found at build time if installed (Docker image: /opt/orbbec_ws):
+       orbbec_camera_msgs for laser-frame filtering from the driver's metadata. -->
+
+  <exec_depend>ros2launch</exec_depend>
+  <exec_depend>rosbag2</exec_depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

@@ -29,8 +29,8 @@ this file tracks *what is done* and *what is next*.
 | M5 | Loop closure (FBoW + PnP + iSAM2 pose graph) | ✅ merged (PR #7); precision follow-ups open |
 | M6 | Multi-session maps & relocalization | ✅ merged (PR #10); EuRoC MH_03–05 and D11/D12 pending |
 | M7 | Lifelong mapping (persistence filters) | ✅ merged (PR #11); D13/D14 recordings pending |
-| M8 | Voxel map & change detection | 🟡 built; D13/D15 recordings and Nav2 load test pending |
-| M9 | ROS 2 node & Nav2 integration | ⬜ |
+| M8 | Voxel map & change detection | ✅ merged (PR #13); D13/D15 recordings pending |
+| M9 | ROS 2 node & Nav2 integration | 🟡 node built, replay = offline runner (CI); live camera + robot (F1/F2) pending |
 | M10 | Benchmarking, tuning, Jetson performance | ⬜ |
 | M11 | Tutorial chapters per module | ⬜ (theory chapters done) |
 | M12 | Long-term operation in changing spaces: height-band filter, exclusion zones | ⬜ |
@@ -201,8 +201,8 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
 - [x] IMU-rate prediction (`VisualInertialOdometry::predict`)
 - [x] `run_vio` offline runner (EuRoC/TUM-VI ASL format) → TUM trajectories
 - [x] `tools/evaluate.py` (evo): SE(3)-aligned ATE, RPE per metre, plots, `metrics.json`
-- [ ] `run_bag` offline runner for our MCAP recordings (needs rosbag2; lands with M9 / first
-      recordings)
+- [x] Bag replay for our MCAP recordings: `bag.launch.py` (deterministic, identical to `run_vio`;
+      M9, `docs/ros.md`)
 - [ ] Performance: keyframe solve is 28 ms median on TUM-VI, ~60 ms in the denser simulation;
       tune lag / keyframe rate / landmark count (M10)
 - [ ] Standstill handling: detect no-motion → zero-velocity / no-motion factors, and *replace*
@@ -276,8 +276,8 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
       frustum, per-frame stats and log messages (`docs/visualization.md`)
 - [x] `run_vio --foxglove / --mcap / --rate`; layout `tools/foxglove/kestrel_layout.json`
 - [x] Loop-closure edges, pose graph, window factor graph and the map-frame trajectory (M5)
-- [ ] Voxel map and change regions (with M8)
-- [ ] Same topics from the ROS node via foxglove_bridge (M9)
+- [x] Voxel map and change regions (M8)
+- [x] The ROS node's topics via foxglove_bridge (`foxglove:=true`), layout `tools/foxglove/kestrel_ros_layout.json` (M9)
 
 ---
 
@@ -292,7 +292,7 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
 - [x] Dynamic "heat" grid with decay; blocks new detections (not tracks) in hot cells
 - [x] Back-end → front-end feedback (drop flagged track ids)
 - [x] External semantic-mask input: `addStereo(..., mask)` API and `run_vio --masks DIR`
-- [ ] External mask as a ROS topic (with the node, M9)
+- [x] External mask as a ROS topic (`mask` parameter of the node, M9)
 - [ ] Optional ONNX segmentation plug-in (YOLO-seg class) behind a CMake flag. This is the remedy
       for slow movers (below); it needs onnxruntime in the image
 - [ ] Masks as **soft** evidence: a class mask tightens the reprojection gate and lengthens the
@@ -402,7 +402,7 @@ aliasing: repetitive corridors/aisles).
       a failure (ch. 06), so tracking loss leaves drift for loop closure, not a new frame. New
       frames come from sessions, which merge on relocalization.
 - [x] `SlamSystem::saveMap / loadMap`, `run_vio --save-map / --load-map`
-- [ ] `save_map` / `load_map` / `reset` ROS services (with the node, M9)
+- [x] `save_map` / `load_map` / `reset` ROS services (M9; save → load → relocalize tested live)
 - [ ] Keyframe culling / map size management (maps are ~50–90 MB per sequence today, M7)
 - [ ] Relocalization agreement tolerance grows with the odometry between the two matches
       (now fixed 0.3 m / 3°), or relocalization uses the PCM clique from M5 (📖 HB p. 83, fn. 9)
@@ -537,8 +537,8 @@ aliasing: repetitive corridors/aisles).
 - [ ] D13: ≥ 80 % of documented changes are detected as change regions, with ≤ 1 false change
       region per 100 m² (static part on benchmark data: TUM-VI 0, Machine Hall 2.7 strict / 0
       object-sized)
-- [ ] 2D grid accepted by Nav2 (map server / costmap) without errors (map_server files written;
-      load test with the ROS node, M9)
+- [x] 2D grid accepted by Nav2: `nav2_map_server` loads the node's `grid.yaml`, and `/map` is
+      latched like map_server's (`tools/ros_replay_check.py`, every CI run). Costmap on the robot: F2
 
 ---
 
@@ -632,17 +632,25 @@ of guessing.
 ## M9 — ROS 2 node & Nav2
 
 **Build**
-- [ ] Synced IR pair, IMU, optional depth and mask subscriptions
-- [ ] Laser-frame filtering from driver metadata (skip laser-on frames in interleave mode;
-      moved here from M2)
-- [ ] Visual check: zero tracks on laser dots in an interleave recording
-- [ ] Odometry (IMU rate), TF `map → odom → base_link`, path, landmarks, voxels, changes,
-      grid, loop markers
-- [ ] Calibration from `camera_info` + TF, or YAML (switch)
-- [ ] `base_link → camera` from the robot's URDF/TF
-- [ ] Launch: `gemini_335lg.launch.py` (driver + Kestrel), `bag.launch.py` (replay)
-- [ ] Foxglove layout + RViz config
-- [ ] `slam` compose service (camera → SLAM live)
+- [x] Synced IR pair, IMU and optional mask subscriptions; callbacks only enqueue, one worker
+      thread owns the SLAM and feeds it exactly as `run_vio` does (`docs/ros.md` §4)
+- [ ] Depth subscription (the camera's own depth for M7/M8 instead of SGBM)
+- [x] Laser-frame filtering from driver metadata (`frame_laser_power`, from the driver source):
+      laser-on frames skipped in interleave mode
+- [ ] Visual check: zero tracks on laser dots in an interleave recording (needs the recording)
+- [x] Odometry at the IMU rate (199 Hz, preintegrated from the latest keyframe), TF
+      `map → odom → base_link`, pose, path, landmarks, voxels, changes, grid (latched), pose
+      graph, `~/status` (health, timing, latency, backlog)
+- [x] Calibration from `camera_info` + TF, or YAML (`calibration` switch; equal to 6.5e-13)
+- [x] `base_link → IMU` from the robot's URDF/TF (camera mount arguments in the Gemini launch)
+- [x] Services `~/save_map`, `~/load_map`, `~/reset` (run between frames in the worker)
+- [x] Launch: `gemini_335lg.launch.py` (driver + Kestrel), `bag.launch.py` (replay),
+      `kestrel.launch.py` (node only)
+- [x] Foxglove layout `tools/foxglove/kestrel_ros_layout.json` (RViz is not in the image;
+      Foxglove covers it)
+- [x] `slam` compose service (camera → SLAM live, or `--bag`)
+- [x] `tools/asl_to_bag.py`: any EuRoC / TUM-VI sequence as a Gemini-layout bag
+- [x] Found and fixed on the way: relocalization logged through a dangling pointer (M6)
 - [ ] Honest `Odometry` covariance (from the smoother's marginals) and a health / degeneracy
       flag on `~/status`, so Nav2 knows when to slow down (📖 HB §11.3.3, p. 325–326)
 - [ ] Calibration-health monitor: trend of the stereo rectified-row residual and a windowed
@@ -652,14 +660,19 @@ of guessing.
       stamps); optional online t_d estimation (📖 HB §11.4.3, p. 329–330)
 
 **Verify**
-- [ ] Launch test: node starts, consumes a short bag, publishes all topics
-- [ ] TF tree check (no conflicts with the driver's TFs)
-- [ ] Message rates and latency measured under load
+- [x] Replay test (`tools/ros_replay_check.py`, in CI): node starts, consumes the CI bag,
+      publishes all topics; results byte-identical to `run_vio`
+- [x] TF tree check: `map → odom → base_link` present, one parent per frame
+- [x] Message rates and latency measured (live mode: `/odom` 199 Hz, latency p50 17 ms / p95
+      47 ms on gpubox)
+- [x] Unit tests of the ROS conversions (`test_conversions`, 7 tests)
+- [ ] Same on the Jetson (M10)
 
 **Data**: any D-series bag replayed; then live (**F1**, **F2**).
 
 **Exit**
-- [ ] Bag replay output identical to the offline runner
+- [x] Bag replay output identical to the offline runner (all six result files, every CI run)
+- [ ] Live with the camera (**F1**)
 - [ ] Nav2 navigates a goal sequence on the robot using Kestrel's map and TF (**F2**)
 
 ---

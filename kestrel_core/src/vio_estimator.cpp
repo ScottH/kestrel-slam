@@ -4,10 +4,10 @@
 
 #include "kestrel/estimator/vio_estimator.hpp"
 
+#include <gtsam/config.h>
 #include <gtsam/geometry/PinholeCamera.h>
 #include <gtsam/geometry/StereoCamera.h>
 #include <gtsam/inference/Symbol.h>
-#include <gtsam/config.h>
 #include <gtsam/nonlinear/NonlinearFactor.h>
 #include <gtsam/slam/PriorFactor.h>
 #include <gtsam/slam/ProjectionFactor.h>

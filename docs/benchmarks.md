@@ -82,6 +82,30 @@ Metrics (`tools/evaluate.py`, evo):
   metric scale).
 * **RPE 1 m**: relative translation error over 1 m segments (drift per metre).
 
+## M9/M10: odometry covariance (added 2026-11-30)
+
+`/odom` now carries the VIO window's marginal covariance, computed off the tracking thread
+(~20 ms per snapshot, every 0.5 s) and propagated to IMU rate (theory ch. 06 §6.1–6.2,
+`docs/ros.md`). On the CI clip: position σ 0.3 → 2.8 cm, yaw σ 0.3 → 0.65° over 40 s; known on
+100 % of `/odom` messages (`tools/ros_replay_check.py`).
+
+Writing the covariance test found **fake information**: world-frame safety priors on every
+landmark held the window's absolute yaw and position. Yaw σ fell below its own start prior (0.56°
+< 0.57°). The prior is now relative to the keyframe that first saw the landmark. Accuracy
+A/B, 12 sequences × start frames 0 / 4 / 8, one binary (`--set
+estimator.landmark_prior_relative=false`):
+
+| Mean | World-frame prior | Relative prior (**default**) |
+|---|---:|---:|
+| ATE VIO, SE(3) / 4-DoF | 8.8 / 9.1 cm | **8.6 / 8.9 cm** |
+| ATE SLAM final, SE(3) / 4-DoF | **2.9 / 3.1 cm** | 3.1 / 3.2 cm |
+| Loops off by > 0.2 m | 0.7 | **0.3** |
+| Loop precision | 0.995 | **0.998** |
+
+Odometry is slightly better and the SLAM result within noise (MH_02 accounts for most of the
+difference); the reported uncertainty is honest. Mean peak RAM in these runs: 778 MB (1133 MB
+before the voxel-map fixes).
+
 ## M10: voxel map time and memory (added 2026-11-30)
 
 `main` vs. this change, gpubox, two runs at a time (theory ch. 10 §8.1 lists the causes):

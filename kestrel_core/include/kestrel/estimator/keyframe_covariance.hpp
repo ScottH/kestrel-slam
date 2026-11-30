@@ -31,7 +31,7 @@
 namespace kestrel {
 
 struct KeyframeCovariance {
-  double t = 0.0;        ///< keyframe time
+  double t = 0.0;         ///< keyframe time
   gtsam::NavState state;  ///< the keyframe's state when the snapshot was taken
   /// Joint covariance of [rotation, position, velocity, accelerometer bias, gyroscope bias]
   /// (15×15). The first 9 are GTSAM's NavState tangent: all in the BODY frame (the state is

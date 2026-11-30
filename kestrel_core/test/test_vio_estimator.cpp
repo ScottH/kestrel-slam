@@ -177,8 +177,10 @@ TEST(VioEstimator, CovarianceShowsWhatVioCanAndCannotObserve) {
   }
   ASSERT_GT(sigmas.size(), 20u);
   std::sort(cost_ms.begin(), cost_ms.end());
-  std::printf("[covariance] cost per snapshot (off the tracking thread): median %.1f ms, "
-              "max %.1f ms\n", cost_ms[cost_ms.size() / 2], cost_ms.back());
+  std::printf(
+      "[covariance] cost per snapshot (off the tracking thread): median %.1f ms, "
+      "max %.1f ms\n",
+      cost_ms[cost_ms.size() / 2], cost_ms.back());
   const Sigma& early = sigmas[sigmas.size() / 10];
   const Sigma& late = sigmas.back();
   std::printf("[covariance] t=%.1f s: tilt %.3f°, yaw %.3f°, position %.4f m (error %.4f m)\n",

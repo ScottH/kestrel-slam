@@ -72,7 +72,8 @@ visualization_msgs::msg::MarkerArray poseGraphMarkers(const builtin_interfaces::
 /// the parent frame's axes, from Kestrel's body-frame covariance in GTSAM's Pose3 tangent order
 /// [rotation, translation] (T·Exp(ξ), ξ in the body frame). The perturbation is moved to the
 /// base with the adjoint of base ← body, then rotated into the parent frame's axes.
-std::array<double, 36> poseCovarianceToRos(const gtsam::Matrix& cov_body, const gtsam::Pose3& T_parent_body,
+std::array<double, 36> poseCovarianceToRos(const gtsam::Matrix& cov_body,
+                                           const gtsam::Pose3& T_parent_body,
                                            const gtsam::Pose3& T_base_body);
 
 /// Twist covariance (row-major 6×6, [vx vy vz wx wy wz] in the base frame) from the body-frame

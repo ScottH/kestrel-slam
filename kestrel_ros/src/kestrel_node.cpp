@@ -663,9 +663,9 @@ class KestrelNode : public rclcpp::Node {
           poseCovarianceToRos(nav_cov->topLeftCorner(6, 6), state.pose(), T_base_body_);
       // Angular rate: one gyro sample's white noise (σ_g²·rate); the bias uncertainty is
       // already part of the propagated attitude.
-      odom.twist.covariance = twistCovarianceToRos(nav_cov->bottomRightCorner(3, 3),
-                                                   gtsam::Matrix3::Identity() * gyro_variance_,
-                                                   T_base_body_);
+      odom.twist.covariance =
+          twistCovarianceToRos(nav_cov->bottomRightCorner(3, 3),
+                               gtsam::Matrix3::Identity() * gyro_variance_, T_base_body_);
     } else {
       // Unknown (before the first covariance): ROS convention, −1 in the first element.
       odom.pose.covariance[0] = -1.0;

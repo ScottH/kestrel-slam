@@ -169,7 +169,7 @@ TEST(Conversions, PoseCovarianceGoesToRosOrderAndParentAxes) {
 TEST(Conversions, PoseCovarianceMovesWithTheLeverArm) {
   // Yaw uncertainty of the body becomes lateral position uncertainty of a base 1 m behind it.
   gtsam::Matrix6 cov = gtsam::Matrix6::Identity() * 1e-12;
-  cov(2, 2) = 1e-2;  // yaw variance [rad²]
+  cov(2, 2) = 1e-2;                                                       // yaw variance [rad²]
   const gtsam::Pose3 T_base_body(gtsam::Rot3(), gtsam::Point3(1, 0, 0));  // body 1 m ahead
   const auto ros = kestrel_ros::poseCovarianceToRos(cov, gtsam::Pose3(), T_base_body);
   EXPECT_NEAR(ros[6 * 1 + 1], 1e-2, 1e-6);  // y variance = (1 m)² · σ_yaw²

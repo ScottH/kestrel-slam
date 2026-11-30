@@ -71,6 +71,10 @@ class KeyframeMapTest : public ::testing::Test {
 };
 
 TEST_F(KeyframeMapTest, SaveLoadIsBitExactAndSecondSessionRelocalizes) {
+  // Session B's odometry frame below is TILTED against session A's (roll/pitch offset): a general
+  // SE(3) relocalization test. A real VIO frame is always gravity-aligned, which the pose
+  // graph's attitude factors assume, so they are off here.
+  config_.loop_closure.attitude_sigma = 0.0;
   // --- Session A: two keyframes per place, perfect odometry (odom A = world).
   LoopCloser a(config_.loop_closure, rig_, makeFbowPlaceRecognizer(vocabulary_));
   int id = 0;

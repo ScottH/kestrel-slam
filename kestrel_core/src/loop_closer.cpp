@@ -4,8 +4,11 @@
 
 #include "kestrel/loop/loop_closer.hpp"
 
+#include <gtsam/geometry/Cal3_S2.h>
+#include <gtsam/geometry/PinholePose.h>
 #include <gtsam/geometry/StereoPoint2.h>
 #include <gtsam/inference/Symbol.h>
+#include <gtsam/navigation/AttitudeFactor.h>
 #include <gtsam/nonlinear/ISAM2.h>
 #include <gtsam/slam/BetweenFactor.h>
 #include <gtsam/slam/PriorFactor.h>
@@ -35,6 +38,15 @@ gtsam::Key K(int id) {
 constexpr int kMaxHamming = 64;
 /// Only one accepted loop per this many keyframes: consecutive keyframes re-detect the same loop.
 constexpr int kMinKeyframesBetweenLoops = 5;
+
+/// The loop's predicted 1σ, as √ of the mean variance of its translation / rotation axes.
+void setSigmas(LoopEvent* e, const gtsam::noiseModel::Base& noise) {
+  const auto* g = dynamic_cast<const gtsam::noiseModel::Gaussian*>(&noise);
+  if (!g) return;
+  const gtsam::Vector s = g->sigmas();
+  e->sigma_rot = std::sqrt((s.head<3>().squaredNorm()) / 3.0);
+  e->sigma_trans = std::sqrt((s.tail<3>().squaredNorm()) / 3.0);
+}
 
 }  // namespace
 
@@ -280,7 +292,8 @@ KeyframeMap LoopCloser::exportMap(const std::string& session_name) const {
 void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) {
   const Record& match = records_.at(match_id);
   gtsam::Pose3 T_mc_qc;
-  const int inliers = verify(match.features, query.features, &T_mc_qc);
+  gtsam::Matrix6 cov;
+  const int inliers = verify(match.features, query.features, &T_mc_qc, &cov);
   if (inliers < config_.min_inliers) return;
   const gtsam::Pose3& T_B_C = rig_->bodyToRectifiedLeft();
   const gtsam::Pose3 T_mb_qb = T_B_C * T_mc_qc * T_B_C.inverse();
@@ -296,7 +309,8 @@ void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) 
                      query.t,
                      score,
                      T_mb_qb,
-                     T_map_match * T_mb_qb * query.T_odom_body.inverse()};
+                     T_map_match * T_mb_qb * query.T_odom_body.inverse(),
+                     cov};
   // Forget hypotheses older than 10 s: the odometry between them would carry too much drift.
   while (!hypotheses_.empty() && h.t - hypotheses_.front().t > 10.0) hypotheses_.pop_front();
   std::optional<Hypothesis> agreeing;  // a copy: hypotheses_ is cleared below
@@ -321,7 +335,10 @@ void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) 
   gtsam::NonlinearFactorGraph graph;
   gtsam::Values values;
   for (const auto& [id, r] : records_) {
-    if (r.session == session_) values.insert(K(id), h.T_map_odom * r.T_odom_body);
+    if (r.session == session_) {
+      values.insert(K(id), h.T_map_odom * r.T_odom_body);
+      addAttitude(&graph, id, r.T_odom_body);
+    }
   }
   for (const auto& e : pending_) {
     graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
@@ -329,19 +346,18 @@ void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) 
     edges_.push_back(e);
   }
   pending_.clear();
-  const gtsam::Vector6 loop_sigmas =
-      (gtsam::Vector6() << gtsam::Vector3::Constant(config_.loop_sigma_rot),
-       gtsam::Vector3::Constant(config_.loop_sigma_trans))
-          .finished();
   std::vector<LoopEvent> events;
   const Hypothesis& first = *agreeing;
   for (const Hypothesis* x : {&first, &h}) {
     graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
         K(x->match_id), K(x->query_id), x->T_match_query,
-        gtsam::noiseModel::Diagonal::Sigmas(loop_sigmas));
-    edges_.push_back(MapEdge{x->match_id, x->query_id, x->T_match_query, loop_sigmas, true});
+        loopNoise(x->covariance, x->T_match_query.translation().norm()));
+    edges_.push_back(
+        MapEdge{x->match_id, x->query_id, x->T_match_query,
+                loopNoise(x->covariance, x->T_match_query.translation().norm())->sigmas(), true});
     events.push_back(LoopEvent{x->query_id, x->match_id, records_.at(x->query_id).t,
                                records_.at(x->match_id).t, x->T_match_query, x->inliers, x->score});
+    setSigmas(&events.back(), *loopNoise(x->covariance, x->T_match_query.translation().norm()));
   }
   isam_->update(graph, values);
   {
@@ -455,7 +471,7 @@ KeyframeFeatures LoopCloser::describe(const cv::Mat& left, const cv::Mat& right)
 // ------------------------------------------------------------------------------------------------
 
 int LoopCloser::verify(const KeyframeFeatures& match, const KeyframeFeatures& query,
-                       gtsam::Pose3* T_matchcam_querycam) const {
+                       gtsam::Pose3* T_matchcam_querycam, gtsam::Matrix6* covariance) const {
   if (match.with_depth < config_.min_inliers || query.descriptors.empty()) return 0;
   // Candidate side: only keypoints with a 3D position can anchor PnP.
   std::vector<int> index;
@@ -505,7 +521,63 @@ int LoopCloser::verify(const KeyframeFeatures& match, const KeyframeFeatures& qu
   cv::cv2eigen(tvec, t);
   const gtsam::Pose3 T_query_match{gtsam::Rot3(R), gtsam::Point3(t)};
   *T_matchcam_querycam = T_query_match.inverse();
+  if (covariance) {
+    // Information of the query camera's pose from every inlier: reprojection Jacobian J (2×6,
+    // GTSAM tangent, query camera frame) weighted by W = (σ_px² I + J_p Σ_p J_pᵀ)⁻¹, where Σ_p is
+    // the stereo depth uncertainty of the 3D point along its ray (σ_z = z² σ_d / (f b)).
+    const gtsam::PinholePose<gtsam::Cal3_S2> camera(
+        *T_matchcam_querycam,
+        boost::make_shared<gtsam::Cal3_S2>(Kc.fx(), Kc.fy(), 0.0, Kc.px(), Kc.py()));
+    const double fb = Kc.fx() * Kc.baseline();
+    const double s_px2 = config_.loop_pixel_sigma * config_.loop_pixel_sigma;
+    gtsam::Matrix6 H = gtsam::Matrix6::Zero();
+    for (const auto& p : obj_in) {
+      const gtsam::Point3 P(p.x, p.y, p.z);
+      gtsam::Matrix26 Jx;
+      gtsam::Matrix23 Jp;
+      try {
+        camera.project(P, Jx, Jp);
+      } catch (const gtsam::CheiralityException&) {
+        continue;
+      }
+      const double sz = P.z() * P.z() * config_.loop_disparity_sigma / fb;
+      const gtsam::Vector3 ray = P / P.z();
+      const gtsam::Matrix2 S = s_px2 * gtsam::Matrix2::Identity() +
+                               Jp * (sz * sz * ray * ray.transpose()) * Jp.transpose();
+      H += Jx.transpose() * S.inverse() * Jx;
+    }
+    // Camera frame → body frame: T_mb_qb = T_B_C · T_mc_qc · T_C_B, so a right perturbation ξ of
+    // the camera pose is Ad(T_B_C) ξ of the body pose.
+    const gtsam::Matrix6 Ad = rig_->bodyToRectifiedLeft().AdjointMap();
+    *covariance = Ad * H.inverse() * Ad.transpose();
+  }
   return static_cast<int>(inliers.size());
+}
+
+gtsam::SharedNoiseModel LoopCloser::loopNoise(const std::optional<gtsam::Matrix6>& cov,
+                                              double length_m) const {
+  if (!config_.loop_covariance_from_pnp || !cov || !cov->allFinite()) {
+    return gtsam::noiseModel::Diagonal::Sigmas(
+        (gtsam::Vector6() << gtsam::Vector3::Constant(config_.loop_sigma_rot),
+         gtsam::Vector3::Constant(config_.loop_sigma_trans))
+            .finished());
+  }
+  gtsam::Matrix6 C = *cov;
+  const double fr = config_.loop_sigma_floor_rot;
+  const double ft2 = config_.loop_sigma_floor_trans * config_.loop_sigma_floor_trans +
+                     std::pow(config_.loop_sigma_per_meter * length_m, 2);
+  C.diagonal() += (gtsam::Vector6() << fr * fr, fr * fr, fr * fr, ft2, ft2, ft2).finished();
+  return gtsam::noiseModel::Gaussian::Covariance(0.5 * (C + C.transpose()));
+}
+
+void LoopCloser::addAttitude(gtsam::NonlinearFactorGraph* graph, int id,
+                             const gtsam::Pose3& T_odom_body) const {
+  if (config_.attitude_sigma <= 0) return;
+  // Up, as the VIO sees it in the body frame; the map frame is gravity-aligned (its z is up).
+  const gtsam::Unit3 up_body(T_odom_body.rotation().unrotate(gtsam::Point3(0, 0, 1)));
+  graph->emplace_shared<gtsam::Pose3AttitudeFactor>(
+      K(id), gtsam::Unit3(0, 0, 1), gtsam::noiseModel::Isotropic::Sigma(2, config_.attitude_sigma),
+      up_body);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -536,6 +608,7 @@ void LoopCloser::addOdometryNode(const Record& r) {
             .finished());
     graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(K(last_id_), K(r.id), relative, noise);
     edges_.push_back(odometryEdge(prev, r));
+    addAttitude(&graph, r.id, r.T_odom_body);
     // Initial guess: chain the relative motion onto the previous OPTIMIZED pose.
     gtsam::Pose3 prev_map;
     {
@@ -547,19 +620,18 @@ void LoopCloser::addOdometryNode(const Record& r) {
   isam_->update(graph, values);
 }
 
-bool LoopCloser::addLoopConstraint(int match_id, int query_id, const gtsam::Pose3& T_match_query) {
+bool LoopCloser::addLoopConstraint(int match_id, int query_id, const gtsam::Pose3& T_match_query,
+                                   gtsam::SharedNoiseModel noise) {
+  if (!noise) noise = loopNoise(std::nullopt);
   gtsam::NonlinearFactorGraph graph;
   // Plain Gaussian on purpose. A robust kernel (Cauchy/Huber) here would treat a GENUINE loop
   // after a long drift — residual of many sigmas — as an outlier and ignore it: exactly the loops
   // that matter most (found by test_loop_closure: 0.77 m of drift stayed uncorrected). Wrong or
   // imprecise loops are caught by verification and by the consistency check below instead.
-  const auto noise = gtsam::noiseModel::Diagonal::Sigmas(
-      (gtsam::Vector6() << gtsam::Vector3::Constant(config_.loop_sigma_rot),
-       gtsam::Vector3::Constant(config_.loop_sigma_trans))
-          .finished());
   graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(K(match_id), K(query_id), T_match_query,
                                                            noise);
   const gtsam::ISAM2Result result = isam_->update(graph, gtsam::Values());
+  // The map file keeps per-axis sigmas (a reloaded map uses this diagonal approximation).
   edges_.push_back(MapEdge{match_id, query_id, T_match_query, noise->sigmas(), true});
   optimize(5);  // a loop can move many poses: let iSAM2 relinearize a few times
 
@@ -795,7 +867,8 @@ void LoopCloser::detectLoop(const Record& record, int previous_id) {
   // 4. Verify geometrically.
   const Record& match = records_.at(best.id);
   gtsam::Pose3 T_mc_qc;
-  const int inliers = verify(match.features, record.features, &T_mc_qc);
+  gtsam::Matrix6 loop_cov;
+  const int inliers = verify(match.features, record.features, &T_mc_qc, &loop_cov);
   if (inliers < config_.min_inliers) {
     KLOG_DEBUG("loop candidate " << best.id << " → " << id << " rejected (" << inliers
                                  << " PnP inliers)");
@@ -806,11 +879,22 @@ void LoopCloser::detectLoop(const Record& record, int previous_id) {
   const gtsam::Pose3 T_mb_qb = T_B_C * T_mc_qc * T_B_C.inverse();
 
   // 5. Pose graph.
-  if (!addLoopConstraint(best.id, id, T_mb_qb)) {
+  const auto loop_noise = loopNoise(loop_cov, T_mb_qb.translation().norm());
+  if (config_.loop_covariance_from_pnp && config_.loop_max_sigma_trans > 0) {
+    LoopEvent probe;
+    setSigmas(&probe, *loop_noise);
+    if (probe.sigma_trans > config_.loop_max_sigma_trans) {
+      KLOG_DEBUG("loop " << best.id << " → " << id << " too uncertain (σ " << probe.sigma_trans
+                         << " m): not used");
+      return;
+    }
+  }
+  if (!addLoopConstraint(best.id, id, T_mb_qb, loop_noise)) {
     consistent_count_ = 0;
     return;
   }
   LoopEvent event{id, best.id, record.t, match.t, T_mb_qb, inliers, normalized};
+  setSigmas(&event, *loop_noise);
   last_verified_t_ = record.t;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);

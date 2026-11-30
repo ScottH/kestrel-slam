@@ -52,6 +52,8 @@
 #pragma once
 
 #include <gtsam/geometry/Pose3.h>
+#include <gtsam/linear/NoiseModel.h>
+#include <gtsam/nonlinear/NonlinearFactorGraph.h>
 
 #include <condition_variable>
 #include <deque>
@@ -60,6 +62,7 @@
 #include <memory>
 #include <mutex>
 #include <opencv2/core.hpp>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -96,6 +99,9 @@ struct LoopEvent {
   gtsam::Pose3 T_match_query;  ///< body pose of the query keyframe in the match's body frame
   int inliers = 0;
   double score = 0.0;  ///< normalized BoW score
+  /// Predicted 1σ of the edge (√ of the mean translation / rotation variance), for checking the
+  /// covariance against ground truth (tools/analyze_loops.py).
+  double sigma_trans = 0.0, sigma_rot = 0.0;
 };
 
 class LoopCloser {
@@ -184,12 +190,21 @@ class LoopCloser {
   /// Relative pose of `query` w.r.t. `match` (rectified-camera frames: T_match_query) by matching
   /// query descriptors to match's 3D points and PnP-RANSAC. Returns the number of inliers (0 on
   /// failure).
+  /// `covariance` (optional): of the BODY-frame relative pose T_mb_qb, 6×6 [rotation,
+  /// translation] in GTSAM's tangent space, from the PnP inliers (see LoopClosureConfig).
   int verify(const KeyframeFeatures& match, const KeyframeFeatures& query,
-             gtsam::Pose3* T_matchcam_querycam) const;
+             gtsam::Pose3* T_matchcam_querycam, gtsam::Matrix6* covariance = nullptr) const;
 
   /// Adds a loop constraint between two known keyframes and re-optimizes (also used by tests).
   /// Returns false if the pose graph rejected it as inconsistent (see loop_max_chi2).
-  bool addLoopConstraint(int match_id, int query_id, const gtsam::Pose3& T_match_query);
+  bool addLoopConstraint(int match_id, int query_id, const gtsam::Pose3& T_match_query,
+                         gtsam::SharedNoiseModel noise = nullptr);  ///< null: fixed sigmas
+  /// The noise model of a loop / relocalization edge (PnP covariance + floor, or fixed sigmas).
+  gtsam::SharedNoiseModel loopNoise(const std::optional<gtsam::Matrix6>& covariance,
+                                    double length_m = 0.0) const;
+  /// Holds a keyframe's roll/pitch to the VIO's gravity direction (attitude_sigma).
+  void addAttitude(gtsam::NonlinearFactorGraph* graph, int id,
+                   const gtsam::Pose3& T_odom_body) const;
 
  private:
   struct Record {
@@ -250,6 +265,7 @@ class LoopCloser {
     int query_id, match_id, inliers;
     double t, score;
     gtsam::Pose3 T_match_query, T_map_odom;
+    std::optional<gtsam::Matrix6> covariance;
   };
   std::deque<Hypothesis> hypotheses_;
 

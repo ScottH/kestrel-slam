@@ -99,6 +99,29 @@ Map quality (`tools/voxel_report.py`): V1_02 precision 92.0 → 91.9 %, complete
 static-pair false changes room1→room2 18 → 14 events (0 regions), MH_01→MH_02 65 → 37 events
 (object-sized regions 0 → 0). The 15 ms integration target is not met in large halls; the
 remaining fixes are structural (submaps, hashed projective integration).
+## M10: loop closure robustness (added 2026-11-30)
+
+The Handbook review suggested PCM, GNC and an honest loop covariance (theory ch. 08 §6). The new
+metrics decided what to do first:
+* **every "wrong" loop was the right place, measured imprecisely** (0.21–0.23 m off, few inliers),
+  so PCM, which rejects mutually inconsistent wrong *places*, would not touch them;
+* **the 6-DoF graph tilted MH_02** (4-DoF SLAM ATE 10.3 cm vs. odometry 4.9 cm).
+
+12 sequences × start frames 0 / 4 / 8, one binary, config switches (`--set`):
+
+| Mean | Before | + attitude factors | + PnP covariance (uncalibrated) | + length term + σ cap (**now**) |
+|---|---:|---:|---:|---:|
+| SLAM ATE, SE(3) aligned | 3.3 cm | 3.3 cm | 2.9 cm | **2.9 cm** |
+| SLAM ATE, 4-DoF aligned | 4.5 cm | 3.4 cm | 3.1 cm | **3.1 cm** |
+| Loops off by > 0.2 m (sum over 12 sequences, mean over starts) | 1.7 | 1.3 | 2.4 | **0.7** |
+| Loop precision | 0.988 | 0.989 | 0.986 | **0.995** |
+| Loops within 3σ of their predicted error | (fixed σ) | | 0.70 | **0.84** |
+| Revisits found | 0.90 | 0.90 | 0.90 | 0.90 |
+
+MH_02 4-DoF SLAM ATE: 10.3 → 3.8 cm. MH_01: 6.0 → 2.7 cm. The covariance was fitted against
+2950 loops (median |e|/σ 1.53, a consistent 3-D Gaussian gives 1.54). The remaining 16 % outside
+3σ are the heavy tail that the χ² check and the σ cap are for. PCM / GNC stay on the roadmap
+for perceptual aliasing (D10), where wrong *places* will appear.
 
 ## M10: metrics beyond ATE (added 2026-11-30)
 

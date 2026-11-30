@@ -99,6 +99,7 @@ METRIC_COLUMNS = [
     ('loop_recall', 'Loop recall', '{:.2f}', False),
     ('loop_episode_recall', 'Revisits found', '{:.2f}', False),
     ('loop_error_median_m', 'Loop error [m]', '{:.3f}', True),
+    ('loop_within_3sigma', 'Loops within 3σ', '{:.2f}', False),
     ('frame_ms_p99', 'ms p99', '{:.0f}', True),
     ('frame_ms_max', 'ms max', '{:.0f}', True),
     ('rss_peak_mb', 'Peak RAM [MB]', '{:.0f}', True),
@@ -126,11 +127,31 @@ def machine():
     return {'cpu': cpu, 'cores': os.cpu_count(), 'arch': platform.machine()}
 
 
+OVERRIDES = {}  # --set section.key=value, applied to every sequence's config
+
+
+def config_for(seq, out_dir):
+    """The sequence's config, or a copy with the --set overrides applied."""
+    path = REPO / seq['config']
+    if not OVERRIDES:
+        return path
+    cfg = yaml.safe_load(path.read_text())
+    for dotted, value in OVERRIDES.items():
+        node = cfg
+        *parents, leaf = dotted.split('.')
+        for k in parents:
+            node = node.setdefault(k, {})
+        node[leaf] = value
+    copy = out_dir.parent / f'{out_dir.name}.config.yaml'
+    copy.write_text(yaml.safe_dump(cfg))
+    return copy
+
+
 def run_sequence(seq, out_dir, extra=()):
-    cmd = [RUN_VIO, str(DATA / 'datasets' / seq['dataset']), str(REPO / seq['config']),
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [RUN_VIO, str(DATA / 'datasets' / seq['dataset']), str(config_for(seq, out_dir)),
            str(out_dir), *seq.get('options', []), *extra]
     log = out_dir.parent / f"{out_dir.name}.log"
-    out_dir.mkdir(parents=True, exist_ok=True)
     with open(log, 'w') as f:
         return subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT).returncode
 
@@ -265,10 +286,16 @@ def main() -> int:
     parser.add_argument('--jobs', type=int, default=1,
                         help='runs at a time (each run_vio is mostly single-threaded). Results are '
                              'identical; timing columns then include the shared load')
+    parser.add_argument('--set', action='append', default=[], metavar='SECTION.KEY=VALUE',
+                        help='override a config value for every sequence (YAML value), e.g. '
+                             '--set estimator.landmark_prior_relative=false; repeatable')
     parser.add_argument('--ci', action='store_true',
                         help='quick CI check: ci_sequences, CI baseline, determinism check')
     args = parser.parse_args()
 
+    for item in args.set:
+        key, _, value = item.partition('=')
+        OVERRIDES[key] = yaml.safe_load(value)
     registry = yaml.safe_load((REPO / 'tools' / 'benchmarks.yaml').read_text())
     sequences = registry['ci_sequences' if args.ci else 'sequences']
     tolerances = registry['ci_tolerances' if args.ci else 'tolerances']
@@ -346,7 +373,8 @@ def main() -> int:
     now = datetime.datetime.now()
     meta = {'date': now.isoformat(timespec='seconds'), 'commit': commit + ('+dirty' if dirty else ''),
             'machine': machine(), 'skipped': skipped,
-            'starts': args.starts if args.starts and not args.ci else [0], 'jobs': args.jobs}
+            'starts': args.starts if args.starts and not args.ci else [0], 'jobs': args.jobs,
+            'overrides': OVERRIDES}
     header = '| Sequence | Group | ' + ' | '.join(c[1] for c in COLUMNS) + ' |'
     sep = '|' + '---|' * (len(COLUMNS) + 2)
     table = [header, sep]

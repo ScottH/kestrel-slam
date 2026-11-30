@@ -16,8 +16,6 @@
 //                       as possible
 //   --async             run loop closure in its own thread as on the robot (default: inline, so
 //                       results are reproducible)
-//   --parallel-gtsam    let GTSAM use all cores (TBB). Default: one thread, so results are
-//                       bit-identical whatever the machine's load (common/threading.hpp)
 //   --masks DIR         external masks (theory ch. 07 §5): DIR/<left image file name>, 8-bit,
 //                       non-zero = exclude (e.g. people from a segmentation network). Frames
 //                       without a mask file run unmasked.
@@ -62,7 +60,6 @@
 #include "kestrel/common/logging.hpp"
 #include "kestrel/config.hpp"
 #include "kestrel/eval/dynamic_overlay.hpp"
-#include "kestrel/common/threading.hpp"
 #include "kestrel/io/euroc.hpp"
 #include "kestrel/io/trajectory_io.hpp"
 #include "kestrel/slam_system.hpp"
@@ -102,7 +99,6 @@ int usage() {
 int main(int argc, char** argv) {
   if (argc < 4) return usage();
   std::size_t max_frames = 0, start_frame = 0;
-  bool parallel_gtsam = false;
   std::string video_path, mcap_path;
   bool foxglove_live = false, async_loops = false, inject_dynamic = false, oracle_mask = false;
   std::string mask_dir, load_map, save_map;
@@ -134,8 +130,6 @@ int main(int argc, char** argv) {
       oracle_mask = true;
     } else if (a == "--async") {
       async_loops = true;
-    } else if (a == "--parallel-gtsam") {
-      parallel_gtsam = true;
     } else if (a == "--rate" && i + 1 < argc) {
       rate = std::stod(argv[++i]);
     } else {
@@ -146,8 +140,6 @@ int main(int argc, char** argv) {
   try {
     kestrel::Config config = kestrel::loadConfig(argv[2]);
     config.loop_closure.synchronous = !async_loops;
-    std::optional<kestrel::SingleThreadedGtsam> reproducible;
-    if (!parallel_gtsam) reproducible.emplace();
     const kestrel::EurocDataset dataset(argv[1]);
     const std::filesystem::path out_dir(argv[3]);
     std::filesystem::create_directories(out_dir);

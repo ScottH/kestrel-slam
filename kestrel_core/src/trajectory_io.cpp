@@ -10,7 +10,9 @@ namespace kestrel {
 namespace {
 /// Values that print as 0 at 6 decimals are written as exactly 0: a ±1e-13 residue would
 /// otherwise print as "-0.000000" or "0.000000" and break byte comparisons of equal results.
-double clean(double v) { return std::abs(v) < 5e-7 ? 0.0 : v; }
+double clean(double v) {
+  return std::abs(v) < 5e-7 ? 0.0 : v;
+}
 }  // namespace
 
 void writeTum(std::ostream& out, double t, const gtsam::Pose3& T) {

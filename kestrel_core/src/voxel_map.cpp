@@ -6,6 +6,10 @@
 
 #include <octomap/OcTree.h>
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -158,6 +162,13 @@ void VoxelMap::maintain() {
   tree_->updateInnerOccupancy();
   tree_->prune();
   scans_since_maintenance_ = 0;
+#ifdef __GLIBC__
+  // Each scan allocates and frees large temporary key sets (~285 k keys on EuRoC's machine
+  // hall) between long-lived octree nodes; glibc then keeps the freed memory instead of
+  // returning it (measured on MH_04: 511 MB live, 899 MB freed but kept, RSS 1.56 GB).
+  // malloc_trim() gives free pages back to the OS, also from the middle of the heap.
+  malloc_trim(0);
+#endif
 }
 
 std::size_t VoxelMap::trackedVoxels() const { return tracks_->map.size(); }

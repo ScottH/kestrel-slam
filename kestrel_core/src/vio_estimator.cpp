@@ -7,11 +7,11 @@
 #include <gtsam/geometry/PinholeCamera.h>
 #include <gtsam/geometry/StereoCamera.h>
 #include <gtsam/inference/Symbol.h>
-#include <gtsam/nonlinear/ExpressionFactor.h>
+#include <gtsam/config.h>
+#include <gtsam/nonlinear/NonlinearFactor.h>
 #include <gtsam/slam/PriorFactor.h>
 #include <gtsam/slam/ProjectionFactor.h>
 #include <gtsam/slam/StereoFactor.h>
-#include <gtsam/slam/expressions.h>
 
 #include <algorithm>
 #include <chrono>
@@ -28,6 +28,34 @@ using gtsam::symbol_shorthand::X;  // pose of keyframe k (world ← body)
 
 using StereoFactor = gtsam::GenericStereoFactor<gtsam::Pose3, gtsam::Point3>;
 using MonoFactor = gtsam::GenericProjectionFactor<gtsam::Pose3, gtsam::Point3, gtsam::Cal3_S2>;
+
+/// A landmark's position in a keyframe's body frame: error = T⁻¹·p − measured. Used as the
+/// landmark's weak RELATIVE prior (see addVisualFactors). Written out (rather than as a GTSAM
+/// expression) to keep runs bit-for-bit deterministic in multithreaded processes.
+class RelativePointPrior : public gtsam::NoiseModelFactor2<gtsam::Pose3, gtsam::Point3> {
+ public:
+  RelativePointPrior(gtsam::Key pose, gtsam::Key point, const gtsam::Point3& measured,
+                     const gtsam::SharedNoiseModel& noise)
+      : gtsam::NoiseModelFactor2<gtsam::Pose3, gtsam::Point3>(noise, pose, point),
+        measured_(measured) {}
+#if defined(GTSAM_VERSION_NUMERIC) && GTSAM_VERSION_NUMERIC >= 40300
+  gtsam::Vector evaluateError(const gtsam::Pose3& T, const gtsam::Point3& p,
+                              gtsam::OptionalMatrixType H1,
+                              gtsam::OptionalMatrixType H2) const override {
+#else
+  gtsam::Vector evaluateError(const gtsam::Pose3& T, const gtsam::Point3& p,
+                              boost::optional<gtsam::Matrix&> H1 = boost::none,
+                              boost::optional<gtsam::Matrix&> H2 = boost::none) const override {
+#endif
+    return T.transformTo(p, H1, H2) - measured_;
+  }
+  gtsam::NonlinearFactor::shared_ptr clone() const override {
+    return gtsam::NonlinearFactor::shared_ptr(new RelativePointPrior(*this));
+  }
+
+ private:
+  gtsam::Point3 measured_;
+};
 
 }  // namespace
 
@@ -418,9 +446,8 @@ void VioEstimator::addVisualFactors(const FeatureFrame& frame, int k, const gtsa
     // gauge information.
     if (const auto p_c = rig_->triangulate(cand->second.z)) {
       const gtsam::Point3 p_b = T_b_c.transformFrom(*p_c);
-      graph->emplace_shared<gtsam::ExpressionFactor<gtsam::Point3>>(
-          landmark_prior_noise_, p_b,
-          gtsam::transformTo(gtsam::Pose3_(X(cand->second.keyframe)), gtsam::Point3_(l)));
+      graph->emplace_shared<RelativePointPrior>(X(cand->second.keyframe), l, p_b,
+                                                landmark_prior_noise_);
     } else {
       graph->addPrior(l, cand->second.p_w, landmark_prior_noise_);
     }

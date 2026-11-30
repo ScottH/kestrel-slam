@@ -40,6 +40,8 @@ NODE_ARGUMENTS = [
     ('max_queue_frames', '10', 'Live: drop the oldest frames beyond this backlog.', int),
     ('imu_wait_s', '-1.0', 'Wait for IMU this far past a frame before processing it (< 0: 0.02 s '
      'in deterministic mode, as run_vio delivers it; 0 live).', float),
+    ('covariance_period_s', '0.5', 'Recompute the odometry covariance this often (0: off; '
+     '/odom then reports it as unknown).', float),
     ('map_period_s', '2.0', 'Publish map, voxels, grid and graph at most this often.', float),
     ('load_map', '', 'Map to load at start-up (relocalize in it).', str),
     ('map_save_path', '/data/maps/kestrel_map.yml.gz', 'Default path for ~/save_map.', str),

@@ -6,6 +6,7 @@
 
 #include <gtsam/geometry/Pose3.h>
 
+#include <array>
 #include <builtin_interfaces/msg/time.hpp>
 #include <cstdint>
 #include <geometry_msgs/msg/pose.hpp>
@@ -66,6 +67,19 @@ visualization_msgs::msg::MarkerArray poseGraphMarkers(const builtin_interfaces::
                                                       const std::string& frame,
                                                       const std::map<int, gtsam::Point3>& keyframes,
                                                       const std::vector<kestrel::LoopEvent>& loops);
+
+/// Pose covariance for nav_msgs/Odometry (row-major 6×6, [x y z roll pitch yaw]) of the BASE in
+/// the parent frame's axes, from Kestrel's body-frame covariance in GTSAM's Pose3 tangent order
+/// [rotation, translation] (T·Exp(ξ), ξ in the body frame). The perturbation is moved to the
+/// base with the adjoint of base ← body, then rotated into the parent frame's axes.
+std::array<double, 36> poseCovarianceToRos(const gtsam::Matrix& cov_body, const gtsam::Pose3& T_parent_body,
+                                           const gtsam::Pose3& T_base_body);
+
+/// Twist covariance (row-major 6×6, [vx vy vz wx wy wz] in the base frame) from the body-frame
+/// velocity covariance (3×3) and angular-rate covariance (3×3).
+std::array<double, 36> twistCovarianceToRos(const gtsam::Matrix& cov_v_body,
+                                            const gtsam::Matrix& cov_w_body,
+                                            const gtsam::Pose3& T_base_body);
 
 /// Camera calibration from the driver's camera_info pair and the IMU → camera transforms (TF).
 /// Raw (unrectified) images are assumed: K and D are used, R and P ignored. "equidistant" maps to

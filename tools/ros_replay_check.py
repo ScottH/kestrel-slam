@@ -22,6 +22,7 @@ Writes report.md and report.json; exits 1 if anything fails.
 import argparse
 import filecmp
 import json
+import math
 import os
 import pathlib
 import subprocess
@@ -77,6 +78,7 @@ class Monitor:
         self.node = rclpy.create_node('kestrel_replay_monitor')
         self.counts, self.first, self.last = {}, {}, {}
         self.status = []
+        self.odom_cov, self.odom_cov_unknown = [], 0
         self.parents = {}  # child → set of parents (from /tf and /tf_static)
         self.lock = threading.Lock()
         reliable = QoSProfile(depth=200, reliability=ReliabilityPolicy.RELIABLE)
@@ -100,6 +102,14 @@ class Monitor:
                 self.counts[topic] = self.counts.get(topic, 0) + 1
                 self.first.setdefault(topic, now)
                 self.last[topic] = now
+                if topic == '/odom':
+                    c = msg.pose.covariance
+                    if c[0] >= 0:  # -1: unknown (before the first covariance)
+                        diag = [c[7 * i] for i in range(6)]
+                        self.odom_cov.append((min(diag) > 0, (c[0] + c[7] + c[14]) ** 0.5,
+                                              c[35] ** 0.5))
+                    else:
+                        self.odom_cov_unknown += 1
                 if topic == '/kestrel/status':
                     self.status.append((msg.frame_ms, msg.latency_ms, msg.queue_frames,
                                         msg.keyframe, msg.solve_ms, msg.localized))
@@ -194,6 +204,21 @@ class Monitor:
                            'max': max(latency, default=0)},
             'solve_ms': {'p50': percentile(solve, 0.5), 'p95': percentile(solve, 0.95)},
             'max_queue': max((s[2] for s in self.status), default=0),
+            'odom_covariance': self._odom_cov_summary(),
+        }
+
+    def _odom_cov_summary(self):
+        known = self.odom_cov
+        n = len(known) + self.odom_cov_unknown
+        if not n:
+            return None
+        first = known[len(known) // 10] if known else None
+        last = known[-1] if known else None
+        return {
+            'known_fraction': len(known) / n,
+            'positive_definite_diagonal': all(k[0] for k in known),
+            'position_sigma_m': [first[1], last[1]] if known else None,
+            'yaw_sigma_deg': [math.degrees(first[2]), math.degrees(last[2])] if known else None,
         }
 
 
@@ -280,6 +305,8 @@ def main() -> int:
     ap.add_argument('--out', type=pathlib.Path, default=DATA / 'results' / 'ros_replay_check')
     ap.add_argument('--rate', default='1.0', help='bag playback rate (results do not depend on it)')
     ap.add_argument('--calibration', default='yaml', choices=('yaml', 'camera_info'))
+    ap.add_argument('--launch-arg', action='append', default=[], metavar='NAME:=VALUE',
+                    help='extra argument for bag.launch.py (repeatable)')
     ap.add_argument('--mode', default='deterministic', choices=('deterministic', 'live'),
                     help='live: loop closure in its own thread and IMU-rate odometry, as on the '
                     'robot. Results are then not compared (thread timing varies); topics, TF '
@@ -319,7 +346,8 @@ def main() -> int:
              f'config_file:={config}', f'output_dir:={ros}', f'rate:={a.rate}',
              f'calibration:={a.calibration}',
              *([] if a.mode == 'deterministic' else
-               ['deterministic:=false', 'odom_source:=imu', 'max_queue_frames:=0'])],
+               ['deterministic:=false', 'odom_source:=imu', 'max_queue_frames:=0']),
+             *a.launch_arg],
             stdout=log, stderr=subprocess.STDOUT, timeout=3600)
     wall = time.monotonic() - t0
     time.sleep(0.5)
@@ -374,6 +402,11 @@ def main() -> int:
         if s['required'] and s['count'] == 0:
             failures.append(f'{topic} never published')
     check_tf(summary['tf_parents'], failures)
+    oc = summary['odom_covariance']
+    if not oc or oc['known_fraction'] < 0.5:
+        failures.append(f"/odom covariance missing on most messages: {oc}")
+    elif not oc['positive_definite_diagonal']:
+        failures.append('/odom covariance has non-positive variances')
 
     report = {'dataset': a.dataset, 'bag': str(bag), 'rate': a.rate, 'wall_s': wall,
               'mode': a.mode, 'accuracy_ate_m': accuracy, 'services': services,
@@ -392,6 +425,11 @@ def main() -> int:
     lines += [f"| {n} | {o if o is None else f'{o:.4f}'} | {r if r is None else f'{r:.4f}'} |"
               for n, (o, r) in accuracy.items()]
     lines += ['', f'Nav2 map_server with the node\'s `grid.yaml`: {nav2}.']
+    if oc and oc['position_sigma_m']:
+        lines += ['', f"/odom covariance: known on {100 * oc['known_fraction']:.0f} % of the "
+                      f"messages; position σ {oc['position_sigma_m'][0]:.3f} → "
+                      f"{oc['position_sigma_m'][1]:.3f} m, yaw σ {oc['yaw_sigma_deg'][0]:.2f} → "
+                      f"{oc['yaw_sigma_deg'][1]:.2f}° over the run."]
     if services is not None:
         reloc = services['relocalized_after_frames']
         lines += ['', f"Services (live): save_map {'ok' if services['save'] else 'FAILED'}, "

@@ -148,3 +148,39 @@ TEST(Conversions, CameraFromInfoTakesKAndDAndTheTfExtrinsics) {
   other_size.width = 640;
   EXPECT_THROW(kestrel_ros::cameraFromInfo(l, other_size, T_l, T_r, {}), std::invalid_argument);
 }
+
+TEST(Conversions, PoseCovarianceGoesToRosOrderAndParentAxes) {
+  // Body-frame covariance: 1 cm² along the body x axis (translation), 0.01 rad² about body z.
+  gtsam::Matrix6 cov = gtsam::Matrix6::Identity() * 1e-12;
+  cov(3, 3) = 1e-4;  // translation x (GTSAM order: rotation first)
+  cov(2, 2) = 1e-2;  // rotation z
+  // Identity extrinsics, body yawed 90° in the parent: body x = parent y.
+  const gtsam::Pose3 T_parent_body(gtsam::Rot3::Yaw(M_PI / 2), gtsam::Point3(1, 2, 0));
+  const auto ros = kestrel_ros::poseCovarianceToRos(cov, T_parent_body, gtsam::Pose3());
+  auto at = [&ros](int r, int c) { return ros[static_cast<std::size_t>(6 * r + c)]; };
+  EXPECT_NEAR(at(1, 1), 1e-4, 1e-12);  // y position ← body x
+  EXPECT_NEAR(at(0, 0), 0.0, 1e-10);
+  EXPECT_NEAR(at(5, 5), 1e-2, 1e-12);  // yaw stays yaw
+  for (int r = 0; r < 6; ++r) {
+    for (int c = 0; c < 6; ++c) EXPECT_NEAR(at(r, c), at(c, r), 1e-15);
+  }
+}
+
+TEST(Conversions, PoseCovarianceMovesWithTheLeverArm) {
+  // Yaw uncertainty of the body becomes lateral position uncertainty of a base 1 m behind it.
+  gtsam::Matrix6 cov = gtsam::Matrix6::Identity() * 1e-12;
+  cov(2, 2) = 1e-2;  // yaw variance [rad²]
+  const gtsam::Pose3 T_base_body(gtsam::Rot3(), gtsam::Point3(1, 0, 0));  // body 1 m ahead
+  const auto ros = kestrel_ros::poseCovarianceToRos(cov, gtsam::Pose3(), T_base_body);
+  EXPECT_NEAR(ros[6 * 1 + 1], 1e-2, 1e-6);  // y variance = (1 m)² · σ_yaw²
+  EXPECT_NEAR(ros[6 * 5 + 5], 1e-2, 1e-12);
+}
+
+TEST(Conversions, TwistCovarianceRotatesIntoTheBaseFrame) {
+  gtsam::Matrix3 cv = gtsam::Matrix3::Zero(), cw = gtsam::Matrix3::Identity() * 1e-6;
+  cv(0, 0) = 4e-4;  // body x
+  const gtsam::Pose3 T_base_body(gtsam::Rot3::Yaw(M_PI / 2), gtsam::Point3());
+  const auto ros = kestrel_ros::twistCovarianceToRos(cv, cw, T_base_body);
+  EXPECT_NEAR(ros[6 * 1 + 1], 4e-4, 1e-12);  // base y ← body x
+  EXPECT_NEAR(ros[6 * 5 + 5], 1e-6, 1e-15);
+}

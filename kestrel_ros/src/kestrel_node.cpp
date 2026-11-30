@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
@@ -63,7 +64,9 @@
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include "kestrel/common/logging.hpp"
+#include "kestrel/common/threading.hpp"
 #include "kestrel/config.hpp"
+#include "kestrel/estimator/keyframe_covariance.hpp"
 #include "kestrel/imu/imu.hpp"
 #include "kestrel/io/trajectory_io.hpp"
 #include "kestrel/slam_system.hpp"
@@ -98,6 +101,7 @@ class KestrelNode : public rclcpp::Node {
     createServices();
     createSubscriptions();
     worker_ = std::thread([this] { workerLoop(); });
+    if (covariance_period_s_ > 0) cov_thread_ = std::thread([this] { covarianceLoop(); });
     if (exit_after_idle_s_ > 0) {
       idle_timer_ = create_wall_timer(std::chrono::milliseconds(250), [this] { checkIdle(); });
     }
@@ -113,6 +117,12 @@ class KestrelNode : public rclcpp::Node {
     }
     queue_cv_.notify_all();
     if (worker_.joinable()) worker_.join();
+    {
+      std::lock_guard<std::mutex> lock(cov_mutex_);
+      cov_stop_ = true;
+    }
+    cov_cv_.notify_all();
+    if (cov_thread_.joinable()) cov_thread_.join();
     kestrel::setLogSink({});
   }
 
@@ -146,6 +156,7 @@ class KestrelNode : public rclcpp::Node {
     save_map_on_exit_ = declare_parameter<bool>("save_map_on_exit", false);
     output_dir_ = declare_parameter<std::string>("output_dir", "");
     exit_after_idle_s_ = declare_parameter<double>("exit_after_idle_s", 0.0);
+    covariance_period_s_ = declare_parameter<double>("covariance_period_s", 0.5);
     if (calibration_ != "yaml" && calibration_ != "camera_info") {
       throw std::invalid_argument("calibration must be 'yaml' or 'camera_info'");
     }
@@ -161,9 +172,15 @@ class KestrelNode : public rclcpp::Node {
     // Deterministic (replay): loop closure inline, as run_vio does, and no frame is ever dropped.
     // Live: loop closure in its own thread, so the odometry never waits for it.
     config_.loop_closure.synchronous = deterministic_;
-    if (deterministic_) max_queue_ = 0;
+    if (deterministic_) {
+      max_queue_ = 0;
+      // Bit-identical to run_vio even on a loaded machine (common/threading.hpp).
+      single_threaded_gtsam_.emplace();
+    }
     if (imu_wait_s_ < 0.0) imu_wait_s_ = deterministic_ ? 0.02 : 0.0;
     if (!load_map_.empty()) config_.mapping.map_path = load_map_;
+    gyro_variance_ =
+        config_.imu.gyro_noise_density * config_.imu.gyro_noise_density * config_.imu.rate_hz;
   }
 
   // ------------------------------------------------------------------------------------------
@@ -525,6 +542,7 @@ class KestrelNode : public rclcpp::Node {
         std::lock_guard<std::mutex> lock(prediction_mutex_);
         prediction_ = Prediction{est.keyframeTime(), est.keyframeState(), est.bias()};
       }
+      if (odo.is_keyframe) requestCovariance(t);
       if (rclcpp::ok()) publishFrame(t, *out);
     }
     publishStatus(t, &*out, ms, frame, queued, false);
@@ -563,12 +581,66 @@ class KestrelNode : public rclcpp::Node {
     }
     gtsam::PreintegratedCombinedMeasurements pim(params, p->bias);
     if (kestrel::integrateImu(samples, p->t, s.t, &pim) <= 0) return;
-    const gtsam::NavState now = pim.predict(p->state, p->bias);
-    publishOdometry(stamp, now, s.gyr - p->bias.gyroscope());
+    gtsam::Matrix99 H1;
+    gtsam::Matrix96 H2;
+    const gtsam::NavState now = pim.predict(p->state, p->bias, H1, H2);
+    // Uncertainty: the latest keyframe covariance (computed off-thread, at most
+    // covariance_period_s old) propagated through the same prediction, first order:
+    // Σ = H1 Σ_kf H1ᵀ + H2 Σ_bias H2ᵀ + Q_preintegration.
+    std::optional<gtsam::Matrix> cov;
+    if (const auto kc = latestCovariance()) {
+      cov = H1 * kc->nav() * H1.transpose() + H2 * kc->bias() * H2.transpose() +
+            pim.preintMeasCov().topLeftCorner(9, 9);
+    }
+    publishOdometry(stamp, now, s.gyr - p->bias.gyroscope(), cov);
   }
 
+  /// Hands a snapshot of the VIO window to the covariance thread (at most every
+  /// covariance_period_s; skipped while the previous one is still being computed).
+  void requestCovariance(double t) {
+    if (covariance_period_s_ <= 0 || t - last_cov_request_t_ < covariance_period_s_) return;
+    {
+      std::lock_guard<std::mutex> lock(cov_mutex_);
+      if (cov_job_) return;
+    }
+    auto input = slam_->odometry().estimator().covarianceInput();
+    if (!input) return;
+    last_cov_request_t_ = t;
+    {
+      std::lock_guard<std::mutex> lock(cov_mutex_);
+      cov_job_ = std::move(input);
+    }
+    cov_cv_.notify_all();
+  }
+
+  void covarianceLoop() {
+    for (;;) {
+      std::optional<kestrel::VioEstimator::CovarianceInput> job;
+      {
+        std::unique_lock<std::mutex> lock(cov_mutex_);
+        cov_cv_.wait(lock, [this] { return cov_stop_ || cov_job_.has_value(); });
+        if (cov_stop_) return;
+        job = std::move(cov_job_);
+      }
+      auto result = kestrel::computeKeyframeCovariance(*job);
+      {
+        std::lock_guard<std::mutex> lock(prediction_mutex_);
+        if (result) latest_cov_ = std::move(result);
+      }
+      std::lock_guard<std::mutex> lock(cov_mutex_);
+      cov_job_.reset();
+    }
+  }
+
+  std::optional<kestrel::KeyframeCovariance> latestCovariance() {
+    std::lock_guard<std::mutex> lock(prediction_mutex_);
+    return latest_cov_;
+  }
+
+  /// `nav_cov`: 9×9 NavState covariance [rotation, position, velocity] in the body frame.
   void publishOdometry(const builtin_interfaces::msg::Time& stamp, const gtsam::NavState& state,
-                       const gtsam::Vector3& w_body) {
+                       const gtsam::Vector3& w_body,
+                       const std::optional<gtsam::Matrix>& nav_cov = std::nullopt) {
     if (!rclcpp::ok()) return;
     const gtsam::Pose3 T_odom_base = state.pose() * T_base_body_.inverse();
     nav_msgs::msg::Odometry odom;
@@ -589,6 +661,19 @@ class KestrelNode : public rclcpp::Node {
     odom.twist.twist.angular.x = w_base.x();
     odom.twist.twist.angular.y = w_base.y();
     odom.twist.twist.angular.z = w_base.z();
+    if (nav_cov) {
+      odom.pose.covariance =
+          poseCovarianceToRos(nav_cov->topLeftCorner(6, 6), state.pose(), T_base_body_);
+      // Angular rate: one gyro sample's white noise (σ_g²·rate); the bias uncertainty is
+      // already part of the propagated attitude.
+      odom.twist.covariance = twistCovarianceToRos(nav_cov->bottomRightCorner(3, 3),
+                                                   gtsam::Matrix3::Identity() * gyro_variance_,
+                                                   T_base_body_);
+    } else {
+      // Unknown (before the first covariance): ROS convention, −1 in the first element.
+      odom.pose.covariance[0] = -1.0;
+      odom.twist.covariance[0] = -1.0;
+    }
     odom_pub_->publish(odom);
     tf_broadcaster_->sendTransform(toTransform(stamp, odom_frame_, base_frame_, T_odom_base));
   }
@@ -598,7 +683,9 @@ class KestrelNode : public rclcpp::Node {
     if (odom_source_ == "frame") {
       // Frame-rate odometry (replays): angular velocity from the bias-corrected gyro is not
       // kept per frame, so the twist carries the linear velocity only.
-      publishOdometry(stamp, out.odometry.state, gtsam::Vector3::Zero());
+      const auto kc = latestCovariance();
+      publishOdometry(stamp, out.odometry.state, gtsam::Vector3::Zero(),
+                      kc ? std::optional<gtsam::Matrix>(kc->nav()) : std::nullopt);
     }
     if (out.localized) {
       tf_broadcaster_->sendTransform(toTransform(stamp, map_frame_, odom_frame_, out.T_map_odom));
@@ -694,6 +781,16 @@ class KestrelNode : public rclcpp::Node {
     s.changes_disappeared = changes_disappeared_;
     s.map_points_alive = points_alive_;
     s.map_points_pruned = points_pruned_;
+    if (const auto kc = latestCovariance()) {
+      // World-axis view of the keyframe covariance: tilt (x/y), yaw (z), position.
+      const gtsam::Matrix3 R = kc->state.attitude().matrix();
+      const gtsam::Matrix3 Cr = R * kc->full.topLeftCorner<3, 3>() * R.transpose();
+      const gtsam::Matrix3 Cp = R * kc->full.block<3, 3>(3, 3) * R.transpose();
+      s.position_sigma_m = std::sqrt(Cp.trace());
+      s.yaw_sigma_deg = std::sqrt(Cr(2, 2)) * 180.0 / M_PI;
+      s.tilt_sigma_deg = std::sqrt(std::max(Cr(0, 0), Cr(1, 1))) * 180.0 / M_PI;
+      s.covariance_ms = kc->compute_ms;
+    }
     status_pub_->publish(s);
   }
 
@@ -815,6 +912,7 @@ class KestrelNode : public rclcpp::Node {
   int max_queue_ = 10;
   double map_period_s_ = 2.0, exit_after_idle_s_ = 0.0, imu_wait_s_ = 0.02;
   kestrel::Config config_;
+  std::optional<kestrel::SingleThreadedGtsam> single_threaded_gtsam_;
 
   // ROS
   std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
@@ -872,6 +970,16 @@ class KestrelNode : public rclcpp::Node {
   // IMU-rate prediction (guarded by prediction_mutex_)
   std::mutex prediction_mutex_;
   std::optional<Prediction> prediction_;
+  std::optional<kestrel::KeyframeCovariance> latest_cov_;
+
+  // Covariance thread (guarded by cov_mutex_)
+  std::mutex cov_mutex_;
+  std::condition_variable cov_cv_;
+  std::optional<kestrel::VioEstimator::CovarianceInput> cov_job_;
+  bool cov_stop_ = false;
+  std::thread cov_thread_;
+  double covariance_period_s_ = 0.5, last_cov_request_t_ = -1e18;
+  double gyro_variance_ = 0.0;  ///< one gyro sample's white-noise variance [rad²/s²]
   std::deque<kestrel::ImuSample> pred_imu_;
   kestrel::ImuParamsPtr imu_params_;
 };

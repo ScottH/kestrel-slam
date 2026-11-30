@@ -351,12 +351,14 @@ void LoopCloser::tryRelocalize(const Record& query, int match_id, double score) 
   const Hypothesis& first = *agreeing;
   for (const Hypothesis* x : {&first, &h}) {
     graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
-        K(x->match_id), K(x->query_id), x->T_match_query, loopNoise(x->covariance));
-    edges_.push_back(MapEdge{x->match_id, x->query_id, x->T_match_query,
-                             loopNoise(x->covariance)->sigmas(), true});
+        K(x->match_id), K(x->query_id), x->T_match_query,
+        loopNoise(x->covariance, x->T_match_query.translation().norm()));
+    edges_.push_back(MapEdge{
+        x->match_id, x->query_id, x->T_match_query,
+        loopNoise(x->covariance, x->T_match_query.translation().norm())->sigmas(), true});
     events.push_back(LoopEvent{x->query_id, x->match_id, records_.at(x->query_id).t,
                                records_.at(x->match_id).t, x->T_match_query, x->inliers, x->score});
-    setSigmas(&events.back(), *loopNoise(x->covariance));
+    setSigmas(&events.back(), *loopNoise(x->covariance, x->T_match_query.translation().norm()));
   }
   isam_->update(graph, values);
   {
@@ -554,7 +556,8 @@ int LoopCloser::verify(const KeyframeFeatures& match, const KeyframeFeatures& qu
   return static_cast<int>(inliers.size());
 }
 
-gtsam::SharedNoiseModel LoopCloser::loopNoise(const std::optional<gtsam::Matrix6>& cov) const {
+gtsam::SharedNoiseModel LoopCloser::loopNoise(const std::optional<gtsam::Matrix6>& cov,
+                                              double length_m) const {
   if (!config_.loop_covariance_from_pnp || !cov || !cov->allFinite()) {
     return gtsam::noiseModel::Diagonal::Sigmas(
         (gtsam::Vector6() << gtsam::Vector3::Constant(config_.loop_sigma_rot),
@@ -562,9 +565,10 @@ gtsam::SharedNoiseModel LoopCloser::loopNoise(const std::optional<gtsam::Matrix6
             .finished());
   }
   gtsam::Matrix6 C = *cov;
-  const double fr = config_.loop_sigma_floor_rot, ft = config_.loop_sigma_floor_trans;
-  C.diagonal() += (gtsam::Vector6() << fr * fr, fr * fr, fr * fr, ft * ft, ft * ft, ft * ft)
-                      .finished();
+  const double fr = config_.loop_sigma_floor_rot;
+  const double ft2 = config_.loop_sigma_floor_trans * config_.loop_sigma_floor_trans +
+                     std::pow(config_.loop_sigma_per_meter * length_m, 2);
+  C.diagonal() += (gtsam::Vector6() << fr * fr, fr * fr, fr * fr, ft2, ft2, ft2).finished();
   return gtsam::noiseModel::Gaussian::Covariance(0.5 * (C + C.transpose()));
 }
 
@@ -868,7 +872,7 @@ void LoopCloser::detectLoop(const Record& record, int previous_id) {
   const gtsam::Pose3 T_mb_qb = T_B_C * T_mc_qc * T_B_C.inverse();
 
   // 5. Pose graph.
-  const auto loop_noise = loopNoise(loop_cov);
+  const auto loop_noise = loopNoise(loop_cov, T_mb_qb.translation().norm());
   if (!addLoopConstraint(best.id, id, T_mb_qb, loop_noise)) {
     consistent_count_ = 0;
     return;

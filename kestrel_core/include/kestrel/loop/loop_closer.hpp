@@ -196,7 +196,8 @@ class LoopCloser {
   bool addLoopConstraint(int match_id, int query_id, const gtsam::Pose3& T_match_query,
                          gtsam::SharedNoiseModel noise = nullptr);  ///< null: fixed sigmas
   /// The noise model of a loop / relocalization edge (PnP covariance + floor, or fixed sigmas).
-  gtsam::SharedNoiseModel loopNoise(const std::optional<gtsam::Matrix6>& covariance) const;
+  gtsam::SharedNoiseModel loopNoise(const std::optional<gtsam::Matrix6>& covariance,
+                                    double length_m = 0.0) const;
   /// Holds a keyframe's roll/pitch to the VIO's gravity direction (attitude_sigma).
   void addAttitude(gtsam::NonlinearFactorGraph* graph, int id, const gtsam::Pose3& T_odom_body) const;
 

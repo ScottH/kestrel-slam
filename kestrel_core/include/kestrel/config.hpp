@@ -168,6 +168,12 @@ struct LoopClosureConfig {
   double loop_disparity_sigma = 0.5;      ///< [px] stereo disparity noise of the 3D points
   double loop_sigma_floor_rot = 0.002;    ///< [rad] added in quadrature
   double loop_sigma_floor_trans = 0.005;  ///< [m]
+  /// Translation σ added per metre of loop length (the relative pose's distance). Fitted on 2950
+  /// loops of TUM-VI + EuRoC against ground truth: per-point noise alone predicted errors too small
+  /// by a factor growing with the loop length (|e|/σ 1.8 → 3.0 from < 0.5 m to 2–5 m), the sign of
+  /// a small scale / calibration error. With 2 %: median |e|/σ 1.53 (a consistent 3-D Gaussian:
+  /// 1.54), see docs/benchmarks.md.
+  double loop_sigma_per_meter = 0.02;
   /// Roll and pitch of every keyframe are held to the VIO's gravity direction (GTSAM
   /// Pose3AttitudeFactor, σ in rad): loops correct position and yaw, the drift VIO has, but do
   /// not tilt the map (a 6-DoF graph did: EuRoC MH_02, 4-DoF ATE SLAM 7.5 cm vs. VIO 5.3 cm).

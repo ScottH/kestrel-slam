@@ -268,6 +268,7 @@ void visit(V& v, LoopClosureConfig& c) {
   v.field("loop_disparity_sigma", c.loop_disparity_sigma);
   v.field("loop_sigma_floor_rot", c.loop_sigma_floor_rot);
   v.field("loop_sigma_floor_trans", c.loop_sigma_floor_trans);
+  v.field("loop_sigma_per_meter", c.loop_sigma_per_meter);
   v.field("attitude_sigma", c.attitude_sigma);
   v.field("loop_max_chi2", c.loop_max_chi2);
   v.field("reloc_agreement_m", c.reloc_agreement_m);

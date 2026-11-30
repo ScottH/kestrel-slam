@@ -39,6 +39,7 @@
 //   <output_dir>/changes.txt       every confirmed change: t x y z appeared(1)/disappeared(0)
 // Score with:  tools/evaluate.py <output_dir>
 
+#include <malloc.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -453,6 +454,8 @@ int main(int argc, char** argv) {
         << ",\n  \"solve_ms_p95\": " << percentile(solve_ms, 0.95)
         << ",\n  \"solve_ms_p99\": " << percentile(solve_ms, 0.99)
         << ",\n  \"rss_peak_mb\": " << peakResidentMb() << ",\n  \"rss_end_mb\": " << residentMb()
+        << ",\n  \"heap_in_use_mb\": " << static_cast<double>(mallinfo2().uordblks) / 1e6
+        << ",\n  \"heap_free_mb\": " << static_cast<double>(mallinfo2().fordblks) / 1e6
         << ",\n  \"rss_growth_mb_per_min\": " << rss_growth_mb_per_min
         << ",\n  \"first_estimate_after_s\": "
         << (first_estimate_t < 0 ? -1.0 : first_estimate_t - t_first)
@@ -468,8 +471,35 @@ int main(int argc, char** argv) {
         << ", \"disappeared\": " << voxels.disappeared << ", \"rebuilds\": " << voxels.rebuilds
         << ", \"grid_cells\": " << voxels.grid.cells.size()
         << ", \"floor_z\": " << voxels.grid.floor_z
-        << ", \"last_integration_ms\": " << voxels.integration_ms << "}"
-        << ",\n  \"persistence\": {\"keyframe_pairs\": " << ps.keyframes_checked
+        << ", \"last_integration_ms\": " << voxels.integration_ms
+        << ", \"tracked_voxels\": " << voxels.tracked_voxels
+        << ", \"stored_points\": " << voxels.stored_points
+        << ", \"tree_mb\": " << voxels.tree_bytes / 1e6
+        << ", \"last_rebuild_s\": " << voxels.last_rebuild_s
+        << ", \"integration_ms_median\": " << percentile(voxels.integration_history_ms, 0.5)
+        << ", \"integration_ms_p95\": " << percentile(voxels.integration_history_ms, 0.95)
+        << ", \"mean_per_scan\": {\"rays_ms\": "
+        << voxels.timing_total.rays_ms /
+               std::max<std::size_t>(1, voxels.integration_history_ms.size())
+        << ", \"update_ms\": "
+        << voxels.timing_total.update_ms /
+               std::max<std::size_t>(1, voxels.integration_history_ms.size())
+        << ", \"changes_ms\": "
+        << voxels.timing_total.changes_ms /
+               std::max<std::size_t>(1, voxels.integration_history_ms.size())
+        << ", \"maintenance_ms\": "
+        << voxels.timing_total.maintenance_ms /
+               std::max<std::size_t>(1, voxels.integration_history_ms.size())
+        << ", \"points\": "
+        << voxels.timing_total.points /
+               std::max<std::size_t>(1, voxels.integration_history_ms.size())
+        << ", \"endpoints\": "
+        << voxels.timing_total.endpoints /
+               std::max<std::size_t>(1, voxels.integration_history_ms.size())
+        << ", \"free_cells\": "
+        << voxels.timing_total.free_cells /
+               std::max<std::size_t>(1, voxels.integration_history_ms.size())
+        << "}}" << ",\n  \"persistence\": {\"keyframe_pairs\": " << ps.keyframes_checked
         << ", \"detected\": " << ps.detected << ", \"missed\": " << ps.missed
         << ", \"seen_through\": " << ps.seen_through << ", \"occluded\": " << ps.occluded
         << ", \"no_depth\": " << ps.no_depth << ", \"pruned\": " << ps.pruned

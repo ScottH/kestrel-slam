@@ -240,6 +240,23 @@
     },
     "RosOut!log": {
       "topicToRender": "/rosout"
+    },
+    "Plot!uncertainty": {
+      "title": "Uncertainty (1\u03c3): position [m], yaw / tilt [\u00b0]",
+      "paths": [
+        {
+          "value": "/kestrel/status.position_sigma_m",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.yaw_sigma_deg",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.tilt_sigma_deg",
+          "enabled": true
+        }
+      ]
     }
   },
   "globalVariables": {},
@@ -276,7 +293,11 @@
             "first": "Plot!timing",
             "second": "Plot!tracking"
           },
-          "second": "Plot!rosmap"
+          "second": {
+            "direction": "row",
+            "first": "Plot!rosmap",
+            "second": "Plot!uncertainty"
+          }
         }
       }
     }

@@ -7,9 +7,11 @@
 #include <gtsam/geometry/PinholeCamera.h>
 #include <gtsam/geometry/StereoCamera.h>
 #include <gtsam/inference/Symbol.h>
+#include <gtsam/nonlinear/ExpressionFactor.h>
 #include <gtsam/slam/PriorFactor.h>
 #include <gtsam/slam/ProjectionFactor.h>
 #include <gtsam/slam/StereoFactor.h>
+#include <gtsam/slam/expressions.h>
 
 #include <algorithm>
 #include <chrono>
@@ -311,6 +313,22 @@ void VioEstimator::readKeyframeState(int k) {
   kf_state_ = gtsam::NavState(smoother_->calculateEstimate<gtsam::Pose3>(X(k)),
                               smoother_->calculateEstimate<gtsam::Vector3>(V(k)));
   kf_bias_ = smoother_->calculateEstimate<gtsam::imuBias::ConstantBias>(B(k));
+  kf_index_ = k;
+}
+
+std::optional<VioEstimator::CovarianceInput> VioEstimator::covarianceInput() const {
+  if (num_keyframes_ == 0) return std::nullopt;
+  CovarianceInput in;
+  for (const auto& f : smoother_->getFactors()) {
+    if (f) in.graph.push_back(f);
+  }
+  in.values = smoother_->calculateEstimate();
+  in.pose_key = X(kf_index_);
+  in.velocity_key = V(kf_index_);
+  in.bias_key = B(kf_index_);
+  in.t = kf_time_;
+  in.state = kf_state_;
+  return in;
 }
 
 void VioEstimator::addVisualFactors(const FeatureFrame& frame, int k, const gtsam::Pose3& T_w_b,
@@ -391,7 +409,21 @@ void VioEstimator::addVisualFactors(const FeatureFrame& frame, int k, const gtsa
     // ends up behind the camera, GTSAM's stereo factor reports zero Jacobians (cheirality), and a
     // landmark whose factors all do so would be unconstrained → IndeterminantLinearSystem. At
     // 5 m the prior has no measurable pull on a point stereo pins down to millimetres.
-    graph->addPrior(l, cand->second.p_w, landmark_prior_noise_);
+    //
+    // It is RELATIVE to the keyframe that first saw the point ("within ~5 m of where keyframe
+    // k_c saw it"), not a prior in the world frame. A world-frame prior on every landmark adds
+    // up: hundreds of them hold the window's absolute position and yaw, which VIO cannot
+    // observe, and the reported covariance became overconfident (yaw σ shrank below its
+    // initial prior on the synthetic circle, test_vio_estimator). A relative prior carries no
+    // gauge information.
+    if (const auto p_c = rig_->triangulate(cand->second.z)) {
+      const gtsam::Point3 p_b = T_b_c.transformFrom(*p_c);
+      graph->emplace_shared<gtsam::ExpressionFactor<gtsam::Point3>>(
+          landmark_prior_noise_, p_b,
+          gtsam::transformTo(gtsam::Pose3_(X(cand->second.keyframe)), gtsam::Point3_(l)));
+    } else {
+      graph->addPrior(l, cand->second.p_w, landmark_prior_noise_);
+    }
     graph->emplace_shared<StereoFactor>(cand->second.z, stereo_noise_, X(cand->second.keyframe), l,
                                         K, T_b_c);
     graph->emplace_shared<StereoFactor>(f.stereo(), stereo_noise_, X(k), l, K, T_b_c);
@@ -417,7 +449,13 @@ bool VioEstimator::solve(const gtsam::NonlinearFactorGraph& graph, const gtsam::
     // Remember where each landmark's new factors landed (slot i of the result = factor i).
     const auto& slots = smoother_->getISAM2Result().newFactorsIndices;
     for (std::size_t i = 0; i < graph.size() && i < slots.size(); ++i) {
-      if (!graph[i] || graph[i]->size() != 2) continue;  // visual factors link pose + landmark
+      // Only the OBSERVATIONS (stereo / mono factors) are removable. The landmark's relative
+      // anchor prior stays, so a landmark whose observations were all removed is still
+      // determinate (without any factor, iSAM2 cannot hold the variable).
+      if (!graph[i] || (!dynamic_cast<const StereoFactor*>(graph[i].get()) &&
+                        !dynamic_cast<const MonoFactor*>(graph[i].get()))) {
+        continue;
+      }
       for (const gtsam::Key key : graph[i]->keys()) {
         const gtsam::Symbol sym(key);
         if (sym.chr() == 'l') landmark_factors_[static_cast<int>(sym.index())].push_back(slots[i]);

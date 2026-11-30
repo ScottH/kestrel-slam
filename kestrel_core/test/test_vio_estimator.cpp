@@ -12,6 +12,7 @@
 #include <unordered_set>
 
 #include "kestrel/config.hpp"
+#include "kestrel/estimator/keyframe_covariance.hpp"
 #include "kestrel/estimator/vio_estimator.hpp"
 #include "sim_world.hpp"
 
@@ -133,6 +134,75 @@ TEST(VioEstimator, CircleTrajectoryAccuracy) {
   // estimate fluctuates (a single snapshot is noisy), so judge the average over the second half.
   EXPECT_LT(r.mean_gyro_bias_error_late, 0.5 * world.trueBias().gyroscope().norm())
       << "gyro bias not estimated";
+}
+
+TEST(VioEstimator, CovarianceShowsWhatVioCanAndCannotObserve) {
+  // VIO observes roll and pitch through gravity; position and yaw are unobservable (theory
+  // ch. 06), so their uncertainty must grow with travel while tilt stays bounded. The covariance
+  // must be symmetric positive definite and consistent with the actual error, and taking the
+  // snapshots must not change the estimate.
+  Config config;
+  sim::SimOptions opt;  // 20 s around a 3 m circle at 1 m/s
+  const sim::SimWorld world(config, opt);
+  auto rig = std::make_shared<StereoRig>(config.camera);
+  VioEstimator estimator(config, rig);
+  estimator.initialize(0.0, world.truth(0.0), gtsam::imuBias::ConstantBias());
+  struct Sigma {
+    double t, tilt_deg, yaw_deg, position_m, position_error_m;
+  };
+  std::vector<Sigma> sigmas;
+  std::vector<double> cost_ms;
+  int keyframes = 0;
+  gtsam::Pose3 final_pose;
+  for (const auto& frame : world.frames()) {
+    const auto out = estimator.process(frame, world.imu());
+    final_pose = out.state.pose();
+    if (!out.is_keyframe || ++keyframes % 5 != 0) continue;
+    const auto input = estimator.covarianceInput();
+    ASSERT_TRUE(input.has_value());
+    const auto cov = computeKeyframeCovariance(*input);
+    ASSERT_TRUE(cov.has_value());
+    cost_ms.push_back(cov->compute_ms);
+    const gtsam::Matrix& C = cov->full;
+    ASSERT_EQ(C.rows(), 15);
+    EXPECT_LT((C - C.transpose()).norm(), 1e-9 * C.norm());
+    EXPECT_GT(Eigen::SelfAdjointEigenSolver<gtsam::Matrix>(C).eigenvalues().minCoeff(), 0.0);
+    // Rotation uncertainty in world axes: x/y = tilt, z = yaw.
+    const gtsam::Matrix3 R = out.state.attitude().matrix();
+    const gtsam::Matrix3 Cw = R * C.topLeftCorner<3, 3>() * R.transpose();
+    const gtsam::Matrix3 Cp = R * C.block<3, 3>(3, 3) * R.transpose();
+    sigmas.push_back({frame.t, std::sqrt(std::max(Cw(0, 0), Cw(1, 1))) * 180 / M_PI,
+                      std::sqrt(Cw(2, 2)) * 180 / M_PI, std::sqrt(Cp.trace()),
+                      (out.state.position() - world.truth(frame.t).position()).norm()});
+  }
+  ASSERT_GT(sigmas.size(), 20u);
+  std::sort(cost_ms.begin(), cost_ms.end());
+  std::printf("[covariance] cost per snapshot (off the tracking thread): median %.1f ms, "
+              "max %.1f ms\n", cost_ms[cost_ms.size() / 2], cost_ms.back());
+  const Sigma& early = sigmas[sigmas.size() / 10];
+  const Sigma& late = sigmas.back();
+  std::printf("[covariance] t=%.1f s: tilt %.3f°, yaw %.3f°, position %.4f m (error %.4f m)\n",
+              early.t, early.tilt_deg, early.yaw_deg, early.position_m, early.position_error_m);
+  std::printf("[covariance] t=%.1f s: tilt %.3f°, yaw %.3f°, position %.4f m (error %.4f m)\n",
+              late.t, late.tilt_deg, late.yaw_deg, late.position_m, late.position_error_m);
+  // Nothing in VIO measures absolute yaw: it can never be known better than the initial prior
+  // (σ 0.01 rad = 0.573°). Below it, the estimator would be inventing information (it did, while
+  // every landmark had a world-frame prior; see VioEstimator::addVisualFactors).
+  for (const auto& s : sigmas) {
+    ASSERT_GT(s.yaw_deg, 0.99 * 0.573) << "yaw σ below its prior at t=" << s.t;
+  }
+  // Over 20 s with a well-observed gyro bias the growth is small (the true yaw error is ~0.1°).
+  EXPECT_GT(late.yaw_deg, early.yaw_deg) << "yaw is unobservable: its σ must grow";
+  EXPECT_GT(late.position_m, 1.2 * early.position_m) << "position σ must grow";
+  EXPECT_LT(late.tilt_deg, 2.0 * early.tilt_deg + 0.01) << "tilt is observable: σ bounded";
+  EXPECT_LT(late.tilt_deg, late.yaw_deg) << "tilt better known than yaw";
+  // Consistent: the actual position error is within 3σ at most keyframes.
+  const auto inside = std::count_if(sigmas.begin(), sigmas.end(), [](const Sigma& s) {
+    return s.position_error_m < 3.0 * s.position_m;
+  });
+  EXPECT_GT(static_cast<double>(inside) / sigmas.size(), 0.9);
+  // Read-only: the estimate is identical to a run without snapshots.
+  EXPECT_TRUE(runEstimator(config, world, true).final_pose.equals(final_pose, 0.0));
 }
 
 TEST(VioEstimator, IsDeterministic) {

@@ -65,13 +65,16 @@ Open the folder and choose **Reopen in Container** (Dev Containers extension).
 
 Kestrel is meant to be read as well as run:
 
-1. [docs/theory/](docs/theory/README.md): textbook-style chapters covering Lie groups, cameras and
+1. [docs/tutorial/](docs/tutorial/README.md): from theory into the code and onto data, one chapter
+   per module, with commands, expected numbers, experiments and the lessons learned. Start with
+   [reproduce our results](docs/tutorial/00_reproduce.md).
+2. [docs/theory/](docs/theory/README.md): textbook-style chapters covering Lie groups, cameras and
    stereo, IMU preintegration, feature tracking, nonlinear least squares, sliding-window VIO,
    dynamic objects, loop closure, lifelong mapping, volumetric mapping and evaluation. Each has
    derivations, pitfalls and exercises.
-2. [docs/REFERENCES.md](docs/REFERENCES.md): the papers behind every module, with a note on why
+3. [docs/REFERENCES.md](docs/REFERENCES.md): the papers behind every module, with a note on why
    each one is worth reading.
-3. The code: every source file opens with a *TUTORIAL NOTE* explaining the design, and the
+4. The code: every source file opens with a *TUTORIAL NOTE* explaining the design, and the
    comments cite the theory chapter or paper they implement.
 
 ## Repository layout

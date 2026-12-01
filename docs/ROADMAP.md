@@ -32,7 +32,7 @@ this file tracks *what is done* and *what is next*.
 | M8 | Voxel map & change detection | ✅ merged (PR #13); D13/D15 recordings pending |
 | M9 | ROS 2 node & Nav2 integration | 🟡 node built, replay = offline runner (CI); live camera + robot (F1/F2) pending |
 | M10 | Benchmarking, tuning, Jetson performance | ⬜ |
-| M11 | Tutorial chapters per module | ⬜ (theory chapters done) |
+| M11 | Tutorial chapters per module | 🟡 chapters M1–M10 + reproduce walkthrough; exercises with solutions open |
 | M12 | Long-term operation in changing spaces: height-band filter, exclusion zones | ⬜ |
 | M13 | Ground-robot motion: wheel odometry, standstill, degenerate motion | ⬜ |
 | v1.0 | [Definition of "solid"](#definition-of-solid-v10-release-criteria) met | ⬜ |
@@ -750,8 +750,8 @@ of guessing.
 ## M11 — Tutorial chapters (per module)
 
 - [x] Theory chapters 01–11 + references
-- [ ] Per-module tutorial chapters linking theory → code → experiments
-- [ ] "Reproduce our results" walkthrough (EuRoC + one D-series bag)
+- [x] Per-module tutorial chapters linking theory → code → experiments (`docs/tutorial/`, M1–M10)
+- [x] "Reproduce our results" walkthrough (`docs/tutorial/00_reproduce.md`; a D-series bag once recorded)
 - [ ] Exercises with solutions branch
 
 ---

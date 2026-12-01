@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <random>
 #include <set>
+#include <tuple>
 
 #include "kestrel/config.hpp"
 #include "kestrel/mapping/voxel_map.hpp"
@@ -254,6 +255,53 @@ TEST_F(VoxelMapTest, RebuildRemovesTheDoubleWall) {
   EXPECT_NEAR(dt, 0.3, 1e-6);
   EXPECT_GT(before, after);
   EXPECT_LE(after, 2u);
+}
+
+TEST_F(VoxelMapTest, SlicedRebuildEqualsBlockingRebuildAndKeepsServing) {
+  // Two maps, the same wrong poses for half the scans; one rebuilds at once, the other one scan
+  // at a time while new scans keep arriving. Both must end with exactly the same map.
+  VoxelMap blocking(config_), sliced(config_);
+  std::vector<std::pair<int, gtsam::Pose3>> truth;
+  for (int i = 0; i < 10; ++i) {
+    const gtsam::Pose3 pose = cameraAt(-0.4 + 0.2 * (i % 5));
+    const gtsam::Pose3 used =
+        i % 2 ? pose * gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(0, 0, 0.3)) : pose;
+    blocking.integrate(i * 0.2, used, scan(pose, false), i);
+    sliced.integrate(i * 0.2, used, scan(pose, false), i);
+    truth.emplace_back(i, pose);
+  }
+  sliced.beginRebuild(truth);
+  int steps = 0;
+  bool done = false;
+  // Meanwhile two more scans arrive (correct poses), into both maps.
+  for (int i = 10; i < 12; ++i) {
+    const gtsam::Pose3 pose = cameraAt(-0.3 + 0.1 * (i - 10));
+    done = sliced.rebuildStep(1);
+    ++steps;
+    EXPECT_FALSE(done);
+    EXPECT_TRUE(sliced.rebuilding());
+    EXPECT_FALSE(sliced.occupiedVoxels().empty()) << "the old map keeps serving";
+    sliced.integrate(2.0 + i * 0.2, pose, scan(pose, false), i);
+    blocking.integrate(2.0 + i * 0.2, pose, scan(pose, false), i);
+    truth.emplace_back(i, pose);
+  }
+  while (!done && steps < 100) {
+    done = sliced.rebuildStep(1);
+    ++steps;
+  }
+  blocking.rebuild(truth);
+  std::printf("[sliced rebuild] caught up after %d steps (12 scans)\n", steps);
+  ASSERT_TRUE(done);
+  EXPECT_FALSE(sliced.rebuilding());
+  EXPECT_EQ(steps, 12);
+  auto key = [&](const gtsam::Point3& v) {
+    return std::make_tuple(std::lround(v.x() / 0.05), std::lround(v.y() / 0.05),
+                           std::lround(v.z() / 0.05));
+  };
+  std::set<std::tuple<long, long, long>> a, b;
+  for (const auto& v : blocking.occupiedVoxels()) a.insert(key(v));
+  for (const auto& v : sliced.occupiedVoxels()) b.insert(key(v));
+  EXPECT_EQ(a, b);
 }
 
 TEST(VoxelMap, DepthFromDisparityIsCorrectAndDropsFlyingPixels) {

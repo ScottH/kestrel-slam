@@ -500,19 +500,41 @@ void VoxelMap::poseChange(const std::vector<std::pair<int, gtsam::Pose3>>& poses
 }
 
 void VoxelMap::rebuild(const std::vector<std::pair<int, gtsam::Pose3>>& poses) {
-  std::unordered_map<int, gtsam::Pose3> now(poses.begin(), poses.end());
-  tree_->clear();
-  tracks_->map.clear();
-  for (auto& s : scans_) {
-    const auto it = now.find(s.id);
-    if (it != now.end()) s.T_map_cam = it->second;
+  beginRebuild(poses);
+  rebuildStep(std::numeric_limits<int>::max());
+}
+
+void VoxelMap::beginRebuild(const std::vector<std::pair<int, gtsam::Pose3>>& poses) {
+  next_ = std::make_unique<octomap::OcTree>(config_.voxel_size_m);
+  next_->setProbHit(config_.voxel_hit_probability);
+  next_->setProbMiss(config_.voxel_miss_probability);
+  next_->setClampingThresMin(config_.voxel_clamp_min);
+  next_->setClampingThresMax(config_.voxel_clamp_max);
+  next_pos_ = 0;
+  next_poses_ = std::unordered_map<int, gtsam::Pose3>(poses.begin(), poses.end());
+}
+
+bool VoxelMap::rebuildStep(int max_scans) {
+  if (!next_) return false;
+  const Timing timing = timing_;  // apply() records its timing; a rebuild step is not a scan
+  for (int k = 0; k < max_scans && next_pos_ < scans_.size(); ++k, ++next_pos_) {
+    Scan& s = scans_[next_pos_];
+    const auto it = next_poses_.find(s.id);
+    if (it != next_poses_.end()) s.T_map_cam = it->second;
+    std::swap(tree_, next_);  // apply() writes tree_: point it at the new map for this scan
     apply(0.0, s.T_map_cam, s.points(), false);
+    std::swap(tree_, next_);
   }
-  // Confirmed states = what the rebuilt map says (no events: nothing changed in the world), i.e.
-  // every voxel is steady: no change state at all.
+  timing_ = timing;
+  if (next_pos_ < scans_.size()) return false;
+  // Caught up: the new map replaces the old one. Confirmed states = what it says (nothing
+  // changed in the world), so every voxel is steady: no change state at all.
+  tree_ = std::move(next_);
+  next_poses_.clear();
   tracks_->map.clear();
   pending_.clear();
   maintain();
+  return true;
 }
 
 std::vector<gtsam::Point3> VoxelMap::occupiedVoxels() const {

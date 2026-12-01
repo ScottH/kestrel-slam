@@ -700,6 +700,7 @@ void LoopCloser::process(KeyframeInput kf) {
   };
   updatePersistence(id, kf.left, lazy);
   updateVoxels(id, lazy);
+  stepVoxelRebuild();
   refreshMapPoints(kf.t);
 }
 
@@ -732,6 +733,10 @@ void LoopCloser::updateVoxels(int id, const std::function<cv::Mat()>& disparity)
 
 void LoopCloser::maybeRebuildVoxels(double t, bool force) {
   if (!voxels_ || (!force && t - last_rebuild_check_t_ < 5.0)) return;
+  if (!force) {
+    std::lock_guard<std::mutex> lock(voxel_mutex_);
+    if (voxels_->rebuilding()) return;  // one at a time; the next check sees the new poses
+  }
   last_rebuild_check_t_ = t;
   std::vector<std::pair<int, gtsam::Pose3>> poses;
   {
@@ -747,7 +752,15 @@ void LoopCloser::maybeRebuildVoxels(double t, bool force) {
     return;
   }
   // Loop corrections moved keyframes since they were integrated: walls would double. Re-integrate
-  // every scan at its corrected pose (theory ch. 10 §8).
+  // every scan at its corrected pose (theory ch. 10 §8): sliced over the next keyframes
+  // (stepVoxelRebuild), or at once at the end of a run / when slicing is off.
+  if (!force && mapping_.voxel_rebuild_scans_per_keyframe > 0) {
+    voxels_->beginRebuild(poses);
+    rebuild_started_ = std::chrono::steady_clock::now();
+    KLOG_INFO("voxel map: rebuilding "
+              << voxels_->scans() << " scans in the background (correction up to " << dt << " m)");
+    return;
+  }
   const auto t0 = std::chrono::steady_clock::now();
   voxels_->rebuild(poses);
   ++rebuilds_;
@@ -756,6 +769,19 @@ void LoopCloser::maybeRebuildVoxels(double t, bool force) {
             << voxels_->scans() << " scans, correction up to " << dt << " m) in "
             << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()
             << " s");
+}
+
+void LoopCloser::stepVoxelRebuild() {
+  if (!voxels_) return;
+  std::lock_guard<std::mutex> lock(voxel_mutex_);
+  if (!voxels_->rebuilding()) return;
+  if (voxels_->rebuildStep(mapping_.voxel_rebuild_scans_per_keyframe)) {
+    ++rebuilds_;
+    last_rebuild_s_ =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - rebuild_started_).count();
+    KLOG_INFO("voxel map rebuilt (" << voxels_->scans() << " scans), sliced over "
+                                    << last_rebuild_s_ << " s");
+  }
 }
 
 void LoopCloser::finalizeVoxels() {

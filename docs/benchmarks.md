@@ -82,6 +82,18 @@ Metrics (`tools/evaluate.py`, evo):
   metric scale).
 * **RPE 1 m**: relative translation error over 1 m segments (drift per metre).
 
+## M8: sliced voxel rebuild (added 2026-12-01)
+
+EuRoC MH_04 on the laptop (gpubox is ~2.5× faster), same binary, `mapping.voxel_rebuild_scans_per_keyframe`:
+
+| | Blocking (0) | Sliced (1, **default**) |
+|---|---:|---:|
+| Worst frame | 23.6 s | **2.1 s** |
+| Frame p99 | 510 ms | **448 ms** |
+| Trajectory | — | identical |
+
+The sliced map equals the blocking rebuild exactly (`test_voxel_map`,
+`SlicedRebuildEqualsBlockingRebuildAndKeepsServing`). Theory ch. 10 §8.2.
 ## M3/M13: standstill and information-based keyframes (added 2026-12-01)
 
 12 sequences × start frames 0 / 4 / 8, one binary (`--set`); theory ch. 06 §8.1:

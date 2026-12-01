@@ -253,6 +253,11 @@ struct MappingConfig {
   // Rebuild after loop corrections moved integrated keyframes this much (at most every 5 s).
   double voxel_rebuild_translation_m = 0.1;
   double voxel_rebuild_rotation_deg = 2.0;
+  /// A rebuild re-integrates every stored scan. Done at once it froze the loop-closure thread for
+  /// up to 9 s (MH_04, ~200 scans). Instead a fresh map is built this many scans per keyframe
+  /// while the current one keeps serving, and replaces it once caught up (theory ch. 10 §8.2).
+  /// 0: all at once.
+  int voxel_rebuild_scans_per_keyframe = 1;
   double grid_min_height_m = 0.05;  ///< height band projected into the 2D occupancy grid
   double grid_max_height_m = 1.8;
   double persistence_expected_lifetime_s = 7.0 * 24 * 3600;  ///< survival prior of map points

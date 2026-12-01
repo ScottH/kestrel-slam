@@ -550,8 +550,10 @@ aliasing: repetitive corridors/aisles).
 - [ ] Benchmark a projective integrator on hashed voxel blocks (Bonxai / OpenVDB / wavemap)
       against OctoMap on D13 depth, keeping clamped log-odds and the change state machine
       (📖 HB §5.4.4.3–5.4.4.4, p. 139–141)
-- [ ] Keyframe-anchored voxel submaps that move rigidly with pose-graph corrections instead of
-      full rebuilds (📖 HB §5.5.2, p. 147)
+- [x] Rebuilds without stalls: sliced over keyframes, swap when caught up (MH_04 worst frame
+      23.6 → 2.1 s; theory ch. 10 §8.2)
+- [ ] Keyframe-anchored voxel submaps (📖 HB §5.5.2, p. 147): for unloading distant parts of very
+      large sites; needs change detection across submaps
 
 **Verify**
 - [x] Synthetic: inserted then removed box → appeared then disappeared events (190 / 148, **0

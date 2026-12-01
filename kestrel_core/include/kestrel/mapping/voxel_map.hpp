@@ -48,6 +48,7 @@
 #include <memory>
 #include <opencv2/core.hpp>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "kestrel/config.hpp"
@@ -95,6 +96,13 @@ class VoxelMap {
   /// Re-integrates every recorded scan at new camera poses (scan id → pose); scans without a
   /// pose keep their old one. Confirmed states are re-derived without emitting events.
   void rebuild(const std::vector<std::pair<int, gtsam::Pose3>>& poses);
+  /// The same, sliced: beginRebuild() starts a fresh map at the new poses; each rebuildStep()
+  /// re-integrates up to `max_scans` stored scans into it (scans integrated meanwhile included)
+  /// and returns true once it has caught up and replaced the current map. Until then the current
+  /// map keeps serving queries, integration and change detection.
+  void beginRebuild(const std::vector<std::pair<int, gtsam::Pose3>>& poses);
+  bool rebuildStep(int max_scans);
+  bool rebuilding() const { return next_ != nullptr; }
   /// Largest change between the poses a scan was integrated with and `poses` [m, rad].
   void poseChange(const std::vector<std::pair<int, gtsam::Pose3>>& poses, double* translation,
                   double* rotation) const;
@@ -166,6 +174,9 @@ class VoxelMap {
   std::vector<uint64_t> ray_free_[kRayChunks], ray_occupied_[kRayChunks], merged_free_,
       merged_occupied_;
   int scans_since_maintenance_ = 0;
+  std::unique_ptr<octomap::OcTree> next_;  ///< map being rebuilt (sliced), null when idle
+  std::size_t next_pos_ = 0;               ///< next stored scan to re-integrate into next_
+  std::unordered_map<int, gtsam::Pose3> next_poses_;
   int appeared_ = 0, disappeared_ = 0;
 };
 

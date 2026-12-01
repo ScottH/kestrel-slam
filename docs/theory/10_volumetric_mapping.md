@@ -238,6 +238,27 @@ seconds, since it re-integrates every scan. Both point to the structural remedie
 roadmap: keyframe-anchored submaps that move rigidly with loop corrections (no rebuild), and a
 projective integrator on hashed voxel blocks (SLAM Handbook §5.4.4).
 
+### 8.2 Rebuilding without stopping
+
+A rebuild re-integrates every stored scan; on EuRoC MH_04 that is ~200 scans and froze the
+loop-closure thread for 9 s (24 s on a laptop). Two ways out:
+
+* **Submaps**: anchor each part of the map to a keyframe and move it rigidly when the pose graph
+  corrects, so nothing is re-integrated. Clean, but change detection then has to compare voxels
+  *across* submaps (a session's new scans against older submaps covering the same space), and
+  the per-scan integration cost (set by the rays, not by the map's size) does not change.
+* **Slicing** (Kestrel): keep one map, but build its replacement gradually. On a large correction
+  a fresh, empty octree is started; at every keyframe one stored scan is re-integrated into it at
+  its corrected pose (`voxel_rebuild_scans_per_keyframe`). The current map meanwhile keeps
+  serving the grid, change detection and new scans, which are also re-integrated in turn. Once
+  the new map has caught up it replaces the old one, whose millions of nodes are freed on another
+  thread. Slicing by scan count, not time, keeps results deterministic.
+
+On MH_04 (laptop) the worst frame went from **23.6 s to 2.1 s** and the frame p99 from 510 to
+448 ms; the sliced result equals the blocking rebuild exactly (`test_voxel_map`). The cost: for
+the ~20–90 s a rebuild takes, the old (double-walled) map is what the planner sees. Submaps stay
+on the roadmap for what slicing cannot do: unloading distant parts of a very large site.
+
 ## 9. Occupancy versus TSDF
 
 | | Occupancy (log-odds) | TSDF (truncated signed distance) [Curless96, Newcombe11, Oleynikova17] |

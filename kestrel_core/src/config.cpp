@@ -458,9 +458,10 @@ std::vector<std::string> Config::validate() const {
 
   // Mapping
   if (estimator.keyframe_min_parallax_px > 0 && !estimator.standstill_enable) {
-    KLOG_WARN("estimator.keyframe_min_parallax_px without standstill_enable: keyframes thin out "
-              "while slowing down, and a slow passer-by can then drag the estimate (theory ch. 06 "
-              "§8.1); enable standstill handling");
+    KLOG_WARN(
+        "estimator.keyframe_min_parallax_px without standstill_enable: keyframes thin out "
+        "while slowing down, and a slow passer-by can then drag the estimate (theory ch. 06 "
+        "§8.1); enable standstill handling");
   }
   require(mapping.voxel_size_m > 0.005, "mapping.voxel_size_m must be > 5 mm");
   require(mapping.grid_max_height_m > mapping.grid_min_height_m,

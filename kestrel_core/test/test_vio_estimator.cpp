@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <unordered_set>
 
 #include "kestrel/config.hpp"
@@ -205,6 +206,81 @@ TEST(VioEstimator, CovarianceShowsWhatVioCanAndCannotObserve) {
   EXPECT_GT(static_cast<double>(inside) / sigmas.size(), 0.9);
   // Read-only: the estimate is identical to a run without snapshots.
   EXPECT_TRUE(runEstimator(config, world, true).final_pose.equals(final_pose, 0.0));
+}
+
+namespace {
+
+struct StopRun {
+  int false_still = 0;     ///< frames flagged still while the body moved
+  int detected_still = 0;  ///< frames flagged still while stopped
+  int stopped_frames = 0;
+  int keyframes_stopped = 0;       ///< keyframes added while stopped
+  double drift_while_stopped = 0;  ///< largest estimated motion during the stop [m]
+  double final_error = 0;
+};
+
+StopRun runStopAndGo(const Config& config, const sim::SimWorld& world, double stop_start,
+                     double stop_length) {
+  auto rig = std::make_shared<StereoRig>(config.camera);
+  VioEstimator estimator(config, rig);
+  estimator.initialize(0.0, world.truth(0.0), gtsam::imuBias::ConstantBias());
+  StopRun r;
+  std::optional<gtsam::Point3> at_stop;
+  for (const auto& frame : world.frames()) {
+    const auto out = estimator.process(frame, world.imu());
+    if (!out.initialized) continue;
+    // "Stopped" strictly inside the stop (the ramps are excluded either way).
+    const bool stopped = frame.t > stop_start + 0.2 && frame.t < stop_start + stop_length - 0.2;
+    const bool moving = frame.t < stop_start - 1.2 || frame.t > stop_start + stop_length + 1.2;
+    if (moving && out.standstill) ++r.false_still;
+    if (stopped) {
+      ++r.stopped_frames;
+      r.detected_still += out.standstill;
+      r.keyframes_stopped += out.is_keyframe;
+      if (!at_stop) at_stop = out.state.position();
+      r.drift_while_stopped =
+          std::max(r.drift_while_stopped, (out.state.position() - *at_stop).norm());
+    }
+    r.final_error = (out.state.position() - world.truth(frame.t).position()).norm();
+  }
+  return r;
+}
+
+}  // namespace
+
+TEST(VioEstimator, StandstillHoldsThePoseAndAPasserByCannotDragIt) {
+  // A robot stops for 15 s while a box (30 % of the features) moves sideways in front of it,
+  // the slow coherent mover that otherwise drags the estimate (theory ch. 07 §3.4). With
+  // standstill handling the IMU and the image agree "still": the pose is held, keyframes come
+  // once a second with zero-velocity / no-motion factors, and the mover cannot drag it.
+  Config config;
+  sim::SimOptions opt;
+  opt.duration_s = 28.0;
+  opt.stops = {{6.0, 15.0}};
+  opt.dynamic_fraction = 0.3;
+  opt.dynamic_period_s = 8.0;  // slow: 0.6 m amplitude over 8 s
+  const sim::SimWorld world(config, opt);
+  Config off = config;  // the old behaviour: keyframes on the clock, no standstill handling
+  off.estimator.standstill_enable = false;
+  off.estimator.keyframe_min_parallax_px = 0.0;
+  const StopRun with = runStopAndGo(config, world, 6.0, 15.0);
+  const StopRun without = runStopAndGo(off, world, 6.0, 15.0);
+  std::printf(
+      "[standstill] on:  still detected in %d/%d stopped frames, %d false while moving, "
+      "%d keyframes while stopped, drift while stopped %.4f m, final error %.3f m\n",
+      with.detected_still, with.stopped_frames, with.false_still, with.keyframes_stopped,
+      with.drift_while_stopped, with.final_error);
+  std::printf(
+      "[standstill] off: %d keyframes while stopped, drift while stopped %.4f m, final "
+      "error %.3f m\n",
+      without.keyframes_stopped, without.drift_while_stopped, without.final_error);
+  EXPECT_EQ(with.false_still, 0) << "never 'still' while moving";
+  EXPECT_GT(with.detected_still, with.stopped_frames * 8 / 10);
+  EXPECT_LT(with.keyframes_stopped, without.keyframes_stopped / 5);
+  // What remains is the window re-estimating the held keyframe, not the mover's pull.
+  EXPECT_LT(with.drift_while_stopped, 0.03);
+  EXPECT_LT(with.drift_while_stopped, 0.5 * without.drift_while_stopped);
+  EXPECT_LT(with.final_error, without.final_error + 0.02);
 }
 
 TEST(VioEstimator, IsDeterministic) {

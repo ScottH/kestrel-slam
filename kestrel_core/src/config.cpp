@@ -233,6 +233,19 @@ void visit(V& v, EstimatorConfig& c) {
   v.field("init_accel_bias_sigma", c.init_accel_bias_sigma);
   v.field("init_gyro_bias_sigma", c.init_gyro_bias_sigma);
   v.field("landmark_prior_relative", c.landmark_prior_relative);
+  v.field("standstill_enable", c.standstill_enable);
+  v.field("standstill_window_s", c.standstill_window_s);
+  v.field("standstill_parallax_px", c.standstill_parallax_px);
+  v.field("standstill_exit_parallax_px", c.standstill_exit_parallax_px);
+  v.field("standstill_enter_frames", c.standstill_enter_frames);
+  v.field("standstill_gyro_rad_s", c.standstill_gyro_rad_s);
+  v.field("standstill_keyframe_interval_s", c.standstill_keyframe_interval_s);
+  v.field("zero_velocity_sigma", c.zero_velocity_sigma);
+  v.field("zero_motion_sigma_rot", c.zero_motion_sigma_rot);
+  v.field("zero_motion_sigma_trans", c.zero_motion_sigma_trans);
+  v.field("keyframe_min_parallax_px", c.keyframe_min_parallax_px);
+  v.field("keyframe_max_interval_s", c.keyframe_max_interval_s);
+  v.field("keyframe_defer_max_outliers", c.keyframe_defer_max_outliers);
 }
 
 template <class V>
@@ -444,6 +457,12 @@ std::vector<std::string> Config::validate() const {
           "loop_closure sigmas must be > 0");
 
   // Mapping
+  if (estimator.keyframe_min_parallax_px > 0 && !estimator.standstill_enable) {
+    KLOG_WARN(
+        "estimator.keyframe_min_parallax_px without standstill_enable: keyframes thin out "
+        "while slowing down, and a slow passer-by can then drag the estimate (theory ch. 06 "
+        "§8.1); enable standstill handling");
+  }
   require(mapping.voxel_size_m > 0.005, "mapping.voxel_size_m must be > 5 mm");
   require(mapping.grid_max_height_m > mapping.grid_min_height_m,
           "mapping.grid_max_height_m must exceed grid_min_height_m");

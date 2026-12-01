@@ -5,6 +5,7 @@ bool initialized          # the odometry has started
 bool localized            # map -> odom is valid (always without a loaded map; after relocalization)
 bool keyframe             # this frame became a keyframe
 bool reset                # the estimator restarted at this frame
+bool standstill           # IMU and image agree the body is still (pose held, ZUPT)
 bool laser_frame_skipped  # a laser-on frame was skipped (interleave mode)
 
 int32 keyframes

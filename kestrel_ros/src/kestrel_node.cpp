@@ -537,7 +537,8 @@ class KestrelNode : public rclcpp::Node {
       const auto& est = slam_->odometry().estimator();
       if (est.hasKeyframe()) {
         std::lock_guard<std::mutex> lock(prediction_mutex_);
-        prediction_ = Prediction{est.keyframeTime(), est.keyframeState(), est.bias()};
+        prediction_ =
+            Prediction{est.keyframeTime(), est.keyframeState(), est.bias(), odo.standstill};
       }
       if (odo.is_keyframe) requestCovariance(t);
       if (rclcpp::ok()) publishFrame(t, *out);
@@ -556,6 +557,7 @@ class KestrelNode : public rclcpp::Node {
     double t;
     gtsam::NavState state;
     gtsam::imuBias::ConstantBias bias;
+    bool still = false;  ///< the estimator holds a standstill: publish the held pose
   };
 
   void publishImuRateOdometry(const kestrel::ImuSample& s,
@@ -569,12 +571,24 @@ class KestrelNode : public rclcpp::Node {
       const double keep_from = prediction_ ? prediction_->t - 0.05 : s.t - 1.0;
       while (!pred_imu_.empty() && pred_imu_.front().t < keep_from) pred_imu_.pop_front();
       if (!prediction_ || !imu_params_) return;
-      // Predicting further than half a second past the last keyframe is not odometry any more
-      // (the worker is behind, e.g. a replay faster than real time): publish nothing.
-      if (s.t <= prediction_->t || s.t - prediction_->t > 0.5) return;
-      p = prediction_;
+      if (prediction_->still) {
+        // Standstill: keyframes come only every second; the pose is held, velocity zero.
+        p = prediction_;
+      } else {
+        // Predicting further than half a second past the last keyframe is not odometry any
+        // more (the worker is behind, e.g. a replay faster than real time): publish nothing.
+        if (s.t <= prediction_->t || s.t - prediction_->t > 0.5) return;
+        p = prediction_;
+      }
       params = imu_params_;
       samples.assign(pred_imu_.begin(), pred_imu_.end());
+    }
+    if (p->still) {
+      const auto kc = latestCovariance();
+      publishOdometry(stamp, gtsam::NavState(p->state.pose(), gtsam::Vector3::Zero()),
+                      gtsam::Vector3::Zero(),
+                      kc ? std::optional<gtsam::Matrix>(kc->nav()) : std::nullopt);
+      return;
     }
     gtsam::PreintegratedCombinedMeasurements pim(params, p->bias);
     if (kestrel::integrateImu(samples, p->t, s.t, &pim) <= 0) return;
@@ -765,6 +779,7 @@ class KestrelNode : public rclcpp::Node {
       s.localized = out->localized;
       s.keyframe = out->odometry.is_keyframe;
       s.reset = out->odometry.reset;
+      s.standstill = out->odometry.standstill;
       s.landmarks_in_window = out->odometry.landmarks_in_window;
       s.outliers = static_cast<int>(out->odometry.outlier_ids.size());
       s.solve_ms = out->odometry.solve_ms;

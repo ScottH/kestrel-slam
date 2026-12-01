@@ -82,6 +82,21 @@ Metrics (`tools/evaluate.py`, evo):
   metric scale).
 * **RPE 1 m**: relative translation error over 1 m segments (drift per metre).
 
+## M3/M13: standstill and information-based keyframes (added 2026-12-01)
+
+12 sequences × start frames 0 / 4 / 8, one binary (`--set`); theory ch. 06 §8.1:
+
+| Mean | Off | Standstill | Standstill + keyframes by information (**default**) |
+|---|---:|---:|---:|
+| ATE VIO | 8.6 cm | 8.8 cm | **8.5 cm** |
+| ATE SLAM final | 3.1 cm | 3.1 cm | **3.0 cm** |
+| Loops > 0.2 m off | 0.3 | 0.6 | **0.3** |
+| Frame time, median | 50.0 ms | 43.8 ms | **34.4 ms (−31 %)** |
+
+TUM-VI is handheld and never still: identical results with standstill handling. Synthetic
+stop-and-go with a passer-by (`test_vio_estimator`): drift while stopped 9.7 → 1.9 cm,
+keyframes during the 15 s stop 145 → 14, 0 false standstills while moving.
+
 ## M9/M10: odometry covariance (added 2026-11-30)
 
 `/odom` now carries the VIO window's marginal covariance, computed off the tracking thread

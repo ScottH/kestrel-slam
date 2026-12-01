@@ -9,8 +9,8 @@
 #include <gtsam/geometry/StereoCamera.h>
 #include <gtsam/inference/Symbol.h>
 #include <gtsam/nonlinear/NonlinearFactor.h>
-#include <gtsam/slam/PriorFactor.h>
 #include <gtsam/slam/BetweenFactor.h>
+#include <gtsam/slam/PriorFactor.h>
 #include <gtsam/slam/ProjectionFactor.h>
 #include <gtsam/slam/StereoFactor.h>
 
@@ -194,7 +194,8 @@ VioEstimator::Output VioEstimator::process(const FeatureFrame& frame,
         out.parallax_px < cfg.standstill_parallax_px ? still_candidate_frames_ + 1 : 0;
     standstill_ = still_candidate_frames_ >= cfg.standstill_enter_frames;
   }
-  if (!standstill_) still_candidate_frames_ = std::min(still_candidate_frames_, cfg.standstill_enter_frames);
+  if (!standstill_)
+    still_candidate_frames_ = std::min(still_candidate_frames_, cfg.standstill_enter_frames);
   const bool still = standstill_;
   out.standstill = still;
 
@@ -337,13 +338,15 @@ void VioEstimator::addKeyframe(const FeatureFrame& frame,
   stamps[X(k)] = stamps[V(k)] = stamps[B(k)] = frame.t;
   if (still) {
     // ZUPT: zero velocity, and no motion since the previous keyframe if it was still too.
-    graph.addPrior<gtsam::Vector3>(V(k), gtsam::Vector3::Zero(),
-                   gtsam::noiseModel::Isotropic::Sigma(3, config_.estimator.zero_velocity_sigma));
+    graph.addPrior<gtsam::Vector3>(
+        V(k), gtsam::Vector3::Zero(),
+        gtsam::noiseModel::Isotropic::Sigma(3, config_.estimator.zero_velocity_sigma));
     if (kf_still_) {
       graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
           X(k - 1), X(k), gtsam::Pose3(),
           gtsam::noiseModel::Diagonal::Sigmas(
-              (gtsam::Vector6() << gtsam::Vector3::Constant(config_.estimator.zero_motion_sigma_rot),
+              (gtsam::Vector6() << gtsam::Vector3::Constant(
+                   config_.estimator.zero_motion_sigma_rot),
                gtsam::Vector3::Constant(config_.estimator.zero_motion_sigma_trans))
                   .finished()));
     }

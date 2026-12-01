@@ -211,10 +211,10 @@ TEST(VioEstimator, CovarianceShowsWhatVioCanAndCannotObserve) {
 namespace {
 
 struct StopRun {
-  int false_still = 0;          ///< frames flagged still while the body moved
-  int detected_still = 0;       ///< frames flagged still while stopped
+  int false_still = 0;     ///< frames flagged still while the body moved
+  int detected_still = 0;  ///< frames flagged still while stopped
   int stopped_frames = 0;
-  int keyframes_stopped = 0;    ///< keyframes added while stopped
+  int keyframes_stopped = 0;       ///< keyframes added while stopped
   double drift_while_stopped = 0;  ///< largest estimated motion during the stop [m]
   double final_error = 0;
 };
@@ -264,13 +264,15 @@ TEST(VioEstimator, StandstillHoldsThePoseAndAPasserByCannotDragIt) {
   off.estimator.standstill_enable = false;
   const StopRun with = runStopAndGo(config, world, 6.0, 15.0);
   const StopRun without = runStopAndGo(off, world, 6.0, 15.0);
-  std::printf("[standstill] on:  still detected in %d/%d stopped frames, %d false while moving, "
-              "%d keyframes while stopped, drift while stopped %.4f m, final error %.3f m\n",
-              with.detected_still, with.stopped_frames, with.false_still, with.keyframes_stopped,
-              with.drift_while_stopped, with.final_error);
-  std::printf("[standstill] off: %d keyframes while stopped, drift while stopped %.4f m, final "
-              "error %.3f m\n",
-              without.keyframes_stopped, without.drift_while_stopped, without.final_error);
+  std::printf(
+      "[standstill] on:  still detected in %d/%d stopped frames, %d false while moving, "
+      "%d keyframes while stopped, drift while stopped %.4f m, final error %.3f m\n",
+      with.detected_still, with.stopped_frames, with.false_still, with.keyframes_stopped,
+      with.drift_while_stopped, with.final_error);
+  std::printf(
+      "[standstill] off: %d keyframes while stopped, drift while stopped %.4f m, final "
+      "error %.3f m\n",
+      without.keyframes_stopped, without.drift_while_stopped, without.final_error);
   EXPECT_EQ(with.false_still, 0) << "never 'still' while moving";
   EXPECT_GT(with.detected_still, with.stopped_frames * 8 / 10);
   EXPECT_LT(with.keyframes_stopped, without.keyframes_stopped / 5);

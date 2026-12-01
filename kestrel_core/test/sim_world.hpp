@@ -78,7 +78,8 @@ class StopAndGoScenario : public gtsam::Scenario {
     const int n = static_cast<int>(duration / kDt) + 2;
     tau_.resize(n);
     tau_[0] = 0.0;
-    for (int i = 1; i < n; ++i) tau_[i] = tau_[i - 1] + 0.5 * (rate((i - 1) * kDt) + rate(i * kDt)) * kDt;
+    for (int i = 1; i < n; ++i)
+      tau_[i] = tau_[i - 1] + 0.5 * (rate((i - 1) * kDt) + rate(i * kDt)) * kDt;
   }
   gtsam::Pose3 pose(double t) const override { return base_->pose(tau(t)); }
   gtsam::Vector3 omega_b(double t) const override { return rate(t) * base_->omega_b(tau(t)); }
@@ -128,8 +129,8 @@ class SimWorld {
     if (opt.stops.empty()) {
       scenario_ = std::move(circle);
     } else {
-      scenario_ = std::make_unique<StopAndGoScenario>(std::move(circle), opt.stops,
-                                                      opt.stop_ramp_s, opt.duration_s + 1.0);
+      scenario_ = std::make_unique<StopAndGoScenario>(std::move(circle), opt.stops, opt.stop_ramp_s,
+                                                      opt.duration_s + 1.0);
     }
 
     // Circle centre = average position over one revolution (or the start, if static), on the

@@ -237,6 +237,67 @@ natural future extensions.
 
 ---
 
+## 6a. Prior knowledge: what can never be trusted (M12)
+
+A persistence filter learns that a pallet has gone only **after** it has been seen missing.
+Until then the pallet's points can still anchor a confident, wrong match. In a warehouse,
+though, it is known **beforehand** what cannot be trusted. Two pieces of site knowledge remove
+those points before they can do harm. The SLAM Handbook supports this kind of prior (§15.1.1.2):
+a dynamic world is much easier when the system is told what is likely to move.
+
+**The height band.** People, carts, forklifts and pallet stacks live near the floor. Racking,
+walls, columns, ceilings and high signs do not. Only points with
+
+$$
+z_\text{floor} + h_\text{min} \;\le\; z \;\le\; z_\text{floor} + h_\text{max}
+$$
+
+may anchor a loop closure or a relocalization, or enter the stored map. The defaults are
+$h_\text{min} = 1.83$ m (6 ft) and no upper limit. Set $h_\text{max}$ to drop structure above a
+height, for example skylights whose appearance changes with the weather.
+(`mapping.band_min_height_m`, `band_max_height_m`.)
+
+Heights need a **gravity-aligned** map frame. Kestrel's is: the VIO estimates roll and pitch
+from gravity, and the pose graph's attitude factors keep the map from tilting
+([ch. 08](08_place_recognition_and_loop_closure.md) §6.2a). Height is then simply $z$ minus the
+floor.
+
+**Finding the floor.** On a robot the floor is known from the mount height (`mapping.floor_z`).
+Otherwise it is estimated from the map's own 3-D points, or from the voxel map when one exists.
+Take the height histogram (5 cm layers), and the busiest layer in the lower 40 % of the height
+range. Walls spread evenly over many layers; a large ceiling sits high. Stereo noise smears the
+floor into a slab several layers thick, so the estimate is the **median** of the samples in the
+slab: the layers around the peak that still hold a quarter of it. On synthetic stereo
+(σ = 2 cm) with 30 % clutter it lands within 1 mm. The voxel grid
+([ch. 10](10_volumetric_mapping.md) §7) instead starts at the slab's **top**, because there
+floor noise must not become an obstacle.
+
+**Exclusion zones.** Some areas change all the time: a dock, a pallet staging area. A zone is a
+named polygon in the map frame, with an optional height range. Points inside a zone are never
+trusted, and changes detected there are flagged *expected* rather than reported as anomalies.
+Zones live next to the map (`<map>.zones.yaml`).
+
+**Proposing zones from data.** The voxel map records every change it confirms, so the map knows
+where it changes. Over several sessions, `kestrel_zones propose` divides the floor into 0.5 m
+cells and counts change events per cell per session. Cells that change often (≥ 2 events per
+session) and repeatedly (in ≥ 2 sessions) are grouped into 8-connected regions, and each region
+becomes the convex hull of its cells. A person reviews, names and edits the proposals; the tool
+only suggests. In the synthetic test, a 3 m × 2 m area whose boxes are shuffled every session is
+proposed after 2 sessions, while sparse false changes elsewhere never are.
+
+**Where the filter acts, and where it does not (yet).** It decides which 3-D points may anchor
+the PnP of loop closures and relocalizations, and which points are written to the stored map
+(there they leave place recognition too). The VIO still tracks low features: short-term
+tracking needs them, and a camera at robot height would starve without them. Place recognition
+in the *running* session still scores all of its features. Both are roadmap items.
+
+**The risk: is there enough above the band?** A camera at about 1 m looking straight ahead sees
+little above 1.83 m in a low room. `tools/band_report.py` measures this per keyframe on any
+recording (the share of 3-D points kept) and what the band costs in loops and accuracy. Check it
+on your site first. If too little survives, tilt the camera up 10–20° or lower the band.
+
+---
+
 ## 7. In Kestrel
 
 | Concept | Where |

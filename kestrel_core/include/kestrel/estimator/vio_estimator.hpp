@@ -79,8 +79,8 @@ class VioEstimator {
     std::vector<int> new_landmark_ids;  ///< track ids that became landmarks at this keyframe
     int removed_factors = 0;            ///< factors of flagged landmarks removed from the window
     double solve_ms = 0.0;
-    bool standstill = false;   ///< IMU and image agree the body is still (ZUPT applied)
-    double parallax_px = -1;   ///< median feature motion since the last keyframe (−1: unknown)
+    bool standstill = false;  ///< IMU and image agree the body is still (ZUPT applied)
+    double parallax_px = -1;  ///< median feature motion since the last keyframe (−1: unknown)
   };
 
   VioEstimator(const Config& config, std::shared_ptr<const StereoRig> rig);
@@ -181,9 +181,10 @@ class VioEstimator {
   gtsam::imuBias::ConstantBias kf_bias_;
   int kf_index_ = 0;
   std::unordered_map<int, cv::Point2f> kf_uv_;  ///< rectified features of the last keyframe
-  bool kf_still_ = false;                        ///< the last keyframe was a standstill one
-  bool standstill_ = false;                      ///< current standstill state (hysteresis)
-  int still_candidate_frames_ = 0;               ///< consecutive frames that looked still  ///< index k of the newest keyframe's variables X(k), V(k), B(k)
+  bool kf_still_ = false;                       ///< the last keyframe was a standstill one
+  bool standstill_ = false;                     ///< current standstill state (hysteresis)
+  int still_candidate_frames_ = 0;  ///< consecutive frames that looked still  ///< index k of the
+                                    ///< newest keyframe's variables X(k), V(k), B(k)
 
   /// Observations added at the latest keyframe, kept for the post-solve outlier check.
   struct Observation {

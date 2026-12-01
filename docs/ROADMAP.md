@@ -82,6 +82,32 @@ pages). Highest value first:
 
 ---
 
+## TODO — possible without our own recordings (queued 2026-11-30)
+
+Work that public data supports, not yet scheduled. In progress now: voxel submaps (M8), M12
+height band + floor detection + exclusion zones, standstill handling (M3/M13), tutorial
+chapters (M11).
+
+- [ ] **More public data**: the rest of EuRoC (V1_01/03, V2_01–03: more laser-scanned rooms for
+      voxel accuracy, more relocalization pairs) and TUM-VI corridor / magistrale (long,
+      repetitive corridors, the closest public stand-in for aliased aisles, D10). Then
+      **PCM / GNC** for wrong-place loops (M5)
+- [ ] **OpenLORIS-Scene** (a ground robot with wheel odometry, people, revisits on different
+      days; check license and format): start **M13 wheel-odometry fusion** and test lifelong
+      mapping on robot motion
+- [ ] **Odometry covariance consistency on real data**: share of VIO errors within 3σ on all 12
+      sequences (as done for loops, M10); tune if over- or under-confident
+- [ ] **Faster relocalization in dark / fast scenes** (MH_04/05: 7–8 s after the first mapped
+      view); optional learned features that verify candidates only (needs onnxruntime) (M6)
+- [ ] **Lifelong open items** (M7): room6's 1.47 % false prunes; a memory budget for the sparse
+      map; adding views where lighting changes
+- [ ] **Jetson-like profiling on x86**: CPU and memory per module, a 30 Hz budget at 848×480
+      (M10)
+- [ ] **Parameter sweeps with Pareto plots** on gpubox (`regression_report.py --set`): accuracy
+      vs. time vs. memory (M10)
+
+---
+
 ## M0 — Scaffolding, Docker, capture tool
 
 **Build**

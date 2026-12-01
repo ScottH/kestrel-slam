@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-01T04:40:51",
-  "commit": "c13604b",
+  "date": "2026-12-01T05:13:30",
+  "commit": "ff42ca0",
   "machine": {
     "cpu": "12th Gen Intel(R) Core(TM) i7-12700K",
     "cores": 20,
@@ -26,9 +26,9 @@
       "wrong_loops": 0,
       "resets": 0,
       "frames": 800,
-      "frame_ms_median": 5.15799,
-      "frame_ms_p95": 64.2127,
-      "solve_ms_median": 11.2935,
+      "frame_ms_median": 5.15874,
+      "frame_ms_p95": 62.98,
+      "solve_ms_median": 11.3809,
       "loop_closure_async": false,
       "tracking_percent": 99.875,
       "first_estimate_after_s": 0.0500011,
@@ -47,11 +47,11 @@
       "loop_episode_recall": 1.0,
       "revisit_episodes": 2,
       "loop_f1": 0.2653061224489796,
-      "frame_ms_p99": 80.8533,
-      "frame_ms_max": 106.347,
-      "solve_ms_p99": 17.0835,
-      "rss_peak_mb": 351.16,
-      "rss_growth_mb_per_min": 158.093,
+      "frame_ms_p99": 80.2804,
+      "frame_ms_max": 103.207,
+      "solve_ms_p99": 17.3668,
+      "rss_peak_mb": 348.104,
+      "rss_growth_mb_per_min": 140.523,
       "differs": [],
       "deterministic": true
     }

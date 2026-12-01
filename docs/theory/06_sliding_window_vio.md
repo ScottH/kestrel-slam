@@ -310,9 +310,10 @@ Measured:
 * **Synthetic stop-and-go** (15 s stop, a box covering 30 % of the features moving in front):
   still detected in 437 / 437 stopped frames, 0 false while moving; 14 instead of 145 keyframes
   during the stop; drift while stopped 1.9 cm instead of 9.7 cm.
-* **12 benchmark sequences:** accuracy unchanged (VIO 8.6 → 8.5 cm, SLAM 3.1 → 3.0 cm) and
-  **31 % less computation** (median frame 50 → 34 ms), almost all from information-based
-  keyframes. TUM-VI is handheld and never still, so standstill changes nothing there.
+* **12 benchmark sequences:** accuracy unchanged within noise (VIO 8.6 → 9.0 cm, SLAM 3.1 →
+  3.0 cm) and **31 % less computation** (median frame 49 → 34 ms), almost all from
+  information-based keyframes. TUM-VI is handheld and never still, so standstill changes nothing
+  there.
 
 ## 9. In Kestrel
 

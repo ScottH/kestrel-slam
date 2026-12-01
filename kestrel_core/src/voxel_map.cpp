@@ -19,6 +19,7 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -529,6 +530,9 @@ bool VoxelMap::rebuildStep(int max_scans) {
   if (next_pos_ < scans_.size()) return false;
   // Caught up: the new map replaces the old one. Confirmed states = what it says (nothing
   // changed in the world), so every voxel is steady: no change state at all.
+  // The old map can hold millions of nodes; freeing them took seconds on EuRoC MH_04, so it is
+  // freed on another thread (nothing references it any more).
+  std::thread([old = std::move(tree_)]() mutable { old.reset(); }).detach();
   tree_ = std::move(next_);
   next_poses_.clear();
   tracks_->map.clear();

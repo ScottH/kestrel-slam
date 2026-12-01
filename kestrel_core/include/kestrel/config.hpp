@@ -109,6 +109,31 @@ struct EstimatorConfig {
   /// it (true), or in the world frame (false, the M3–M9 behaviour). World-frame priors add up to
   /// absolute position/yaw information VIO does not have: the covariance became overconfident.
   bool landmark_prior_relative = true;
+
+  // Standstill (theory ch. 06 §8.1; SLAM Handbook §II.1.3). A robot stops often. While both the
+  // IMU and the image say "still", keyframes come only every `standstill_keyframe_interval_s`,
+  // each with a zero-velocity prior and a no-motion factor to the previous keyframe (ZUPT: the
+  // biases become observable, and a person walking past cannot drag the estimate), and between
+  // keyframes the pose is held instead of integrating IMU noise.
+  bool standstill_enable = true;
+  double standstill_window_s = 0.3;            ///< IMU history judged for stillness
+  /// Median feature motion since the last keyframe [px] to ENTER standstill (for
+  /// `standstill_enter_frames` frames in a row) and to STAY in it. The hysteresis keeps pixel
+  /// noise from toggling the state: a flickering detector suppressed keyframes in bursts, the
+  /// gaps loosened the moving-object gates, and a passer-by dragged the estimate (test).
+  double standstill_parallax_px = 1.5;
+  double standstill_exit_parallax_px = 3.0;
+  int standstill_enter_frames = 3;
+  double standstill_gyro_rad_s = 0.005;        ///< bias-corrected mean rotation rate allowed
+  double standstill_keyframe_interval_s = 1.0;
+  double zero_velocity_sigma = 0.01;           ///< [m/s]
+  double zero_motion_sigma_rot = 0.001;        ///< [rad] between consecutive still keyframes
+  double zero_motion_sigma_trans = 0.002;      ///< [m]
+  /// Keyframes by new information while moving: a keyframe is deferred while the median feature
+  /// motion since the last one is below this [px], up to `keyframe_max_interval_s`. 0: off (time
+  /// interval only).
+  double keyframe_min_parallax_px = 0.0;
+  double keyframe_max_interval_s = 0.3;
 };
 
 /// Short-term dynamic-object handling.

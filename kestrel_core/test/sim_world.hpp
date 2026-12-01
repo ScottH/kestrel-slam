@@ -58,9 +58,60 @@ struct SimOptions {
   double dynamic_respawn_s = 0.0;        ///< > 0: world-drifting boxes, a new one this often
   double dynamic_world_speed_mps = 0.1;  ///< drift speed of those boxes (sideways)
   gtsam::Rot3 extra_tilt;                ///< extra initial body rotation (static-init tests)
+  /// Stops along the path: (start time, duration) [s]. The body slows down and speeds up again
+  /// with smooth (cosine) ramps of `stop_ramp_s`, so the IMU sees a realistic stop-and-go.
+  std::vector<std::pair<double, double>> stops;
+  double stop_ramp_s = 1.0;
   gtsam::Vector3 accel_bias{0.03, -0.02, 0.05};
   gtsam::Vector3 gyro_bias{0.002, -0.003, 0.001};
   unsigned seed = 1;
+};
+
+/// A base scenario played with a time-varying speed: pose(t) = base.pose(τ(t)), τ̇ = r(t) ∈ [0, 1].
+/// r drops to 0 during each stop with cosine ramps; the IMU follows from the chain rule
+/// (ω_b = r ω_base, v = r v_base, a = r² a_base + ṙ v_base).
+class StopAndGoScenario : public gtsam::Scenario {
+ public:
+  StopAndGoScenario(std::unique_ptr<gtsam::Scenario> base,
+                    std::vector<std::pair<double, double>> stops, double ramp, double duration)
+      : base_(std::move(base)), stops_(std::move(stops)), ramp_(ramp) {
+    const int n = static_cast<int>(duration / kDt) + 2;
+    tau_.resize(n);
+    tau_[0] = 0.0;
+    for (int i = 1; i < n; ++i) tau_[i] = tau_[i - 1] + 0.5 * (rate((i - 1) * kDt) + rate(i * kDt)) * kDt;
+  }
+  gtsam::Pose3 pose(double t) const override { return base_->pose(tau(t)); }
+  gtsam::Vector3 omega_b(double t) const override { return rate(t) * base_->omega_b(tau(t)); }
+  gtsam::Vector3 velocity_n(double t) const override { return rate(t) * base_->velocity_n(tau(t)); }
+  gtsam::Vector3 acceleration_n(double t) const override {
+    const double r = rate(t);
+    return r * r * base_->acceleration_n(tau(t)) + rateDot(t) * base_->velocity_n(tau(t));
+  }
+  /// 1 while moving, 0 while stopped.
+  double rate(double t) const {
+    double r = 1.0;
+    for (const auto& [start, length] : stops_) {
+      const double a = start - ramp_, b = start, c = start + length, d = start + length + ramp_;
+      if (t >= b && t <= c) return 0.0;
+      if (t > a && t < b) r = std::min(r, 0.5 * (1 + std::cos(M_PI * (t - a) / ramp_)));
+      if (t > c && t < d) r = std::min(r, 0.5 * (1 - std::cos(M_PI * (t - c) / ramp_)));
+    }
+    return r;
+  }
+  bool stopped(double t) const { return rate(t) == 0.0; }
+
+ private:
+  static constexpr double kDt = 1e-4;
+  double tau(double t) const {
+    const double x = std::clamp(t / kDt, 0.0, static_cast<double>(tau_.size() - 2));
+    const auto i = static_cast<std::size_t>(x);
+    return tau_[i] + (x - i) * (tau_[i + 1] - tau_[i]);
+  }
+  double rateDot(double t) const { return (rate(t + 1e-5) - rate(t - 1e-5)) / 2e-5; }
+  std::unique_ptr<gtsam::Scenario> base_;
+  std::vector<std::pair<double, double>> stops_;
+  double ramp_;
+  std::vector<double> tau_;
 };
 
 class SimWorld {
@@ -71,16 +122,26 @@ class SimWorld {
         gtsam::Rot3(gtsam::Point3(0, 1, 0), gtsam::Point3(0, 0, -1), gtsam::Point3(-1, 0, 0)) *
         opt.extra_tilt;
     const double omega = opt.radius_m > 0 ? opt.speed_mps / opt.radius_m : 0.0;
-    scenario_ = std::make_unique<gtsam::ConstantTwistScenario>(
+    auto circle = std::make_unique<gtsam::ConstantTwistScenario>(
         gtsam::Vector3(0, -omega, 0), gtsam::Vector3(-opt.speed_mps, 0, 0),
         gtsam::Pose3(R0, gtsam::Point3(0, 0, 1.0)));
+    if (opt.stops.empty()) {
+      scenario_ = std::move(circle);
+    } else {
+      scenario_ = std::make_unique<StopAndGoScenario>(std::move(circle), opt.stops,
+                                                      opt.stop_ramp_s, opt.duration_s + 1.0);
+    }
 
-    // Circle centre = average position over one revolution (or the start, if static).
-    gtsam::Point3 centre = scenario_->pose(0).translation();
+    // Circle centre = average position over one revolution (or the start, if static), on the
+    // plain circle (stops change the timing, not the path).
+    const gtsam::ConstantTwistScenario circle_ref(gtsam::Vector3(0, -omega, 0),
+                                                  gtsam::Vector3(-opt.speed_mps, 0, 0),
+                                                  gtsam::Pose3(R0, gtsam::Point3(0, 0, 1.0)));
+    gtsam::Point3 centre = circle_ref.pose(0).translation();
     if (omega > 0) {
       centre = gtsam::Point3::Zero();
       const int n = 360;
-      for (int i = 0; i < n; ++i) centre += scenario_->pose(2 * M_PI / omega * i / n).translation();
+      for (int i = 0; i < n; ++i) centre += circle_ref.pose(2 * M_PI / omega * i / n).translation();
       centre /= n;
     }
     std::mt19937 rng(opt.seed);
@@ -225,7 +286,7 @@ class SimWorld {
 
   SimOptions opt_;
   StereoRig rig_;
-  std::unique_ptr<gtsam::ConstantTwistScenario> scenario_;
+  std::unique_ptr<gtsam::Scenario> scenario_;
   std::vector<gtsam::Point3> landmarks_;
   std::vector<gtsam::Point3> object_points_;  ///< moving object, in its own frame
   std::unordered_set<int> dynamic_ids_;

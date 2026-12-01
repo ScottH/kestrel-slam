@@ -10,6 +10,7 @@
 #include <gtsam/inference/Symbol.h>
 #include <gtsam/nonlinear/NonlinearFactor.h>
 #include <gtsam/slam/PriorFactor.h>
+#include <gtsam/slam/BetweenFactor.h>
 #include <gtsam/slam/ProjectionFactor.h>
 #include <gtsam/slam/StereoFactor.h>
 
@@ -98,6 +99,10 @@ void VioEstimator::reset() {
   landmark_factors_.clear();
   pending_removals_.clear();
   flagged_this_keyframe_.clear();
+  kf_uv_.clear();
+  kf_still_ = false;
+  standstill_ = false;
+  still_candidate_frames_ = 0;
 }
 
 void VioEstimator::initialize(double t, const gtsam::NavState& state,
@@ -174,23 +179,88 @@ VioEstimator::Output VioEstimator::process(const FeatureFrame& frame,
     return out;
   }
   const gtsam::NavState predicted = pim.predict(kf_state_, kf_bias_);
+  const auto& cfg = config_.estimator;
+
+  // Standstill: the IMU AND the image must agree. Either alone is fooled: the gyro by a slow
+  // constant-velocity drive, the image by a scene that moves with the camera (or none).
+  out.parallax_px = medianParallax(frame);
+  if (!cfg.standstill_enable || out.parallax_px < 0 || !imuStill(imu, frame.t)) {
+    standstill_ = false;  // any IMU motion (or no image evidence) ends it at once
+    still_candidate_frames_ = 0;
+  } else if (standstill_) {
+    standstill_ = out.parallax_px < cfg.standstill_exit_parallax_px;
+  } else {
+    still_candidate_frames_ =
+        out.parallax_px < cfg.standstill_parallax_px ? still_candidate_frames_ + 1 : 0;
+    standstill_ = still_candidate_frames_ >= cfg.standstill_enter_frames;
+  }
+  if (!standstill_) still_candidate_frames_ = std::min(still_candidate_frames_, cfg.standstill_enter_frames);
+  const bool still = standstill_;
+  out.standstill = still;
 
   // Keyframe policy: regularly in time, or early when the landmarks in view are running out.
+  // Still: rarely (the views are the same; a keyframe every 0.1 s would push the last real
+  // motion out of the window within seconds). Moving with little new information: deferred.
   const auto& stamps = smoother_->timestamps();
   int tracked = 0;
   for (const auto& f : frame.features) tracked += stamps.count(L(f.id)) > 0;
-  const bool keyframe = frame.t - kf_time_ >= config_.estimator.keyframe_interval_s - 1e-6 ||
-                        tracked < config_.estimator.min_keyframe_tracks;
+  const double dt = frame.t - kf_time_;
+  bool keyframe = dt >= cfg.keyframe_interval_s - 1e-6 || tracked < cfg.min_keyframe_tracks;
+  if (still) {
+    keyframe = dt >= cfg.standstill_keyframe_interval_s - 1e-6;
+  } else if (keyframe && cfg.keyframe_min_parallax_px > 0 && out.parallax_px >= 0 &&
+             out.parallax_px < cfg.keyframe_min_parallax_px &&
+             dt < cfg.keyframe_max_interval_s - 1e-6 && tracked >= cfg.min_keyframe_tracks) {
+    keyframe = false;  // nothing new to see yet
+  }
 
+  // While still, the pose is held: integrating the IMU between keyframes would only add noise.
+  const gtsam::NavState held(kf_state_.pose(), gtsam::Vector3::Zero());
   if (!keyframe) {
     out.initialized = true;
-    out.state = predicted;
+    out.state = still ? held : predicted;
     out.bias = kf_bias_;
     out.keyframe_index = num_keyframes_ - 1;
     return out;
   }
-  addKeyframe(frame, pim, predicted, &out);
+  addKeyframe(frame, pim, still ? held : predicted, &out, still);
   return out;
+}
+
+bool VioEstimator::imuStill(const std::vector<ImuSample>& imu, double t) const {
+  const double w = config_.estimator.standstill_window_s;
+  Eigen::Vector3d mean = Eigen::Vector3d::Zero();
+  int n = 0;
+  for (const auto& s : imu) {
+    if (s.t < t - w || s.t > t) continue;
+    mean += s.gyr;
+    ++n;
+  }
+  if (n < 10) return false;
+  mean /= n;
+  double var = 0.0;
+  for (const auto& s : imu) {
+    if (s.t < t - w || s.t > t) continue;
+    var += (s.gyr - mean).squaredNorm();
+  }
+  // Same noise model as the static start: per-sample white noise of a still gyro.
+  const double noise_std =
+      config_.imu.gyro_noise_density * std::sqrt(config_.imu.rate_hz) * std::sqrt(3.0);
+  const double rate = (mean - kf_bias_.gyroscope()).norm();
+  return std::sqrt(var / n) < 3.0 * noise_std + 0.01 &&
+         rate < config_.estimator.standstill_gyro_rad_s + 3.0 * noise_std / std::sqrt(n);
+}
+
+double VioEstimator::medianParallax(const FeatureFrame& frame) const {
+  std::vector<float> d;
+  d.reserve(frame.features.size());
+  for (const auto& f : frame.features) {
+    const auto it = kf_uv_.find(f.id);
+    if (it != kf_uv_.end()) d.push_back(static_cast<float>(cv::norm(f.left_rect - it->second)));
+  }
+  if (d.size() < 10) return -1.0;
+  std::nth_element(d.begin(), d.begin() + d.size() / 2, d.end());
+  return d[d.size() / 2];
 }
 
 void VioEstimator::createFirstKeyframe(const FeatureFrame& frame, const std::vector<ImuSample>& imu,
@@ -237,6 +307,9 @@ void VioEstimator::createFirstKeyframe(const FeatureFrame& frame, const std::vec
   }
   pending_init_.reset();
   num_keyframes_ = 1;
+  kf_still_ = false;
+  kf_uv_.clear();
+  for (const auto& f : frame.features) kf_uv_[f.id] = f.left_rect;
   readKeyframeState(0);
   collectOutliers(0, out);
   queueFactorRemovals();
@@ -250,7 +323,7 @@ void VioEstimator::createFirstKeyframe(const FeatureFrame& frame, const std::vec
 
 void VioEstimator::addKeyframe(const FeatureFrame& frame,
                                const gtsam::PreintegratedCombinedMeasurements& pim,
-                               const gtsam::NavState& predicted, Output* out) {
+                               const gtsam::NavState& predicted, Output* out, bool still) {
   const int k = num_keyframes_;
   gtsam::NonlinearFactorGraph graph;
   gtsam::Values values;
@@ -262,6 +335,19 @@ void VioEstimator::addKeyframe(const FeatureFrame& frame,
   values.insert(V(k), predicted.velocity());
   values.insert(B(k), kf_bias_);
   stamps[X(k)] = stamps[V(k)] = stamps[B(k)] = frame.t;
+  if (still) {
+    // ZUPT: zero velocity, and no motion since the previous keyframe if it was still too.
+    graph.addPrior<gtsam::Vector3>(V(k), gtsam::Vector3::Zero(),
+                   gtsam::noiseModel::Isotropic::Sigma(3, config_.estimator.zero_velocity_sigma));
+    if (kf_still_) {
+      graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
+          X(k - 1), X(k), gtsam::Pose3(),
+          gtsam::noiseModel::Diagonal::Sigmas(
+              (gtsam::Vector6() << gtsam::Vector3::Constant(config_.estimator.zero_motion_sigma_rot),
+               gtsam::Vector3::Constant(config_.estimator.zero_motion_sigma_trans))
+                  .finished()));
+    }
+  }
 
   last_observations_.clear();
   addVisualFactors(frame, k, predicted.pose(), &graph, &values, &stamps, out);
@@ -279,6 +365,9 @@ void VioEstimator::addKeyframe(const FeatureFrame& frame,
   }
   num_keyframes_ = k + 1;
   kf_time_ = frame.t;
+  kf_still_ = still;
+  kf_uv_.clear();
+  for (const auto& f : frame.features) kf_uv_[f.id] = f.left_rect;
   readKeyframeState(k);
   collectOutliers(k, out);
   queueFactorRemovals();

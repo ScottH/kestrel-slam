@@ -79,6 +79,8 @@ class VioEstimator {
     std::vector<int> new_landmark_ids;  ///< track ids that became landmarks at this keyframe
     int removed_factors = 0;            ///< factors of flagged landmarks removed from the window
     double solve_ms = 0.0;
+    bool standstill = false;   ///< IMU and image agree the body is still (ZUPT applied)
+    double parallax_px = -1;   ///< median feature motion since the last keyframe (−1: unknown)
   };
 
   VioEstimator(const Config& config, std::shared_ptr<const StereoRig> rig);
@@ -137,8 +139,12 @@ class VioEstimator {
  private:
   void createFirstKeyframe(const FeatureFrame& frame, const std::vector<ImuSample>& imu,
                            Output* out);
+  /// IMU stillness over the last standstill_window_s before t (bias-corrected gyro, gyro spread).
+  bool imuStill(const std::vector<ImuSample>& imu, double t) const;
+  /// Median motion [px] of the features also seen at the last keyframe (−1 with fewer than 10).
+  double medianParallax(const FeatureFrame& frame) const;
   void addKeyframe(const FeatureFrame& frame, const gtsam::PreintegratedCombinedMeasurements& pim,
-                   const gtsam::NavState& predicted, Output* out);
+                   const gtsam::NavState& predicted, Output* out, bool still = false);
   /// Adds visual factors / new landmarks for keyframe `k`; returns the factors' landmark ids.
   void addVisualFactors(const FeatureFrame& frame, int k, const gtsam::Pose3& T_w_b,
                         gtsam::NonlinearFactorGraph* graph, gtsam::Values* values,
@@ -173,7 +179,11 @@ class VioEstimator {
   double kf_time_ = 0.0;
   gtsam::NavState kf_state_;
   gtsam::imuBias::ConstantBias kf_bias_;
-  int kf_index_ = 0;  ///< index k of the newest keyframe's variables X(k), V(k), B(k)
+  int kf_index_ = 0;
+  std::unordered_map<int, cv::Point2f> kf_uv_;  ///< rectified features of the last keyframe
+  bool kf_still_ = false;                        ///< the last keyframe was a standstill one
+  bool standstill_ = false;                      ///< current standstill state (hysteresis)
+  int still_candidate_frames_ = 0;               ///< consecutive frames that looked still  ///< index k of the newest keyframe's variables X(k), V(k), B(k)
 
   /// Observations added at the latest keyframe, kept for the post-solve outlier check.
   struct Observation {

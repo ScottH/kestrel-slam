@@ -231,11 +231,11 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
       M9, `docs/ros.md`)
 - [ ] Performance: keyframe solve is 28 ms median on TUM-VI, ~60 ms in the denser simulation;
       tune lag / keyframe rate / landmark count (M10)
-- [ ] Standstill handling: detect no-motion → zero-velocity / no-motion factors, and *replace*
-      the newest keyframe instead of adding one, so the window keeps the last real motion
-      (📖 HB §II.1.3, p. 187; DM-VIO's delayed marginalization §7.8.1, p. 221)
-- [ ] Keyframes chosen by new information (parallax, newly triangulated features) rather than a
-      fixed 0.1 s interval (📖 HB §7.4.1, p. 208)
+- [x] Standstill handling: IMU + image detection with hysteresis → zero-velocity / no-motion
+      factors, 1 keyframe/s while still, held pose (📖 HB §II.1.3, p. 187). Delayed
+      marginalization (DM-VIO, §7.8.1) not done
+- [x] Keyframes chosen by new information (median parallax ≥ 3 px, ≤ 0.3 s) rather than a fixed
+      0.1 s interval: −31 % computation at equal accuracy (📖 HB §7.4.1, p. 208)
 - [ ] Stereo-inertial initialization while moving (gravity, velocity, bias from the first
       keyframes) for restarts on a moving robot (📖 HB §11.1.2, p. 307; §7.3.7, p. 207)
 - [ ] IMU fault handling: gaps and saturation → inflate noise or reset (📖 HB §11.5, p. 331)
@@ -782,7 +782,9 @@ indistinguishable from accelerometer bias (📖 HB §11.3.3, Table 11.1).*
 - [ ] Synthetic straight-aisle run with constant speed: with wheel factors the attitude/bias
       ambiguity is resolved; without, the degeneracy flag rises
 - [ ] Synthetic slip (wheels spinning, robot still) is rejected by the gate
-- [ ] Standstill for 5 min: no drift, no marginalization of the last motion (M3 standstill item)
+- [x] Standstill with a passer-by (synthetic, 15 s): drift 9.7 → 1.9 cm, 0 false standstills
+      while moving (`test_vio_estimator`)
+- [ ] Standstill for 5 min on the robot (D21)
 
 **Data**: **D21** (below), **D18**.
 

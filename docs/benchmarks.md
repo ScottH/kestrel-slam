@@ -94,6 +94,22 @@ EuRoC MH_04 on the laptop (gpubox is ~2.5× faster), same binary, `mapping.voxel
 
 The sliced map equals the blocking rebuild exactly (`test_voxel_map`,
 `SlicedRebuildEqualsBlockingRebuildAndKeepsServing`). Theory ch. 10 §8.2.
+## M3/M13: standstill and information-based keyframes (added 2026-12-01)
+
+12 sequences × start frames 0 / 4 / 8, one binary (`--set`); theory ch. 06 §8.1:
+
+| Mean | Off | Standstill + keyframes by information (**default**) |
+|---|---:|---:|
+| ATE VIO | 8.6 cm | 9.0 cm |
+| ATE SLAM final | 3.1 cm | **3.0 cm** |
+| Loops > 0.2 m off | 0.3 | 0.3 |
+| Frame time, median | 49.4 ms | **34.0 ms (−31 %)** |
+
+The VIO difference (+4 mm) is within the run-to-run spread (single runs move ±50 %); SLAM is
+slightly better and the computation drops by a third. TUM-VI is handheld and never still: the
+standstill part changes nothing there. Synthetic
+stop-and-go with a passer-by (`test_vio_estimator`): drift while stopped 9.7 → 1.9 cm,
+keyframes during the 15 s stop 145 → 14, 0 false standstills while moving.
 
 ## M9/M10: odometry covariance (added 2026-11-30)
 

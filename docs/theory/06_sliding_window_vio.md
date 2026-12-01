@@ -265,6 +265,56 @@ is far better than letting a diverged estimate corrupt the map.
 
 ---
 
+### 8.1 Standing still, and keyframes by information
+
+A robot stops often: at a door, behind a person, while a forklift passes. Two things go wrong
+for a VIO that keeps adding a keyframe every 0.1 s:
+
+1. The fixed-lag window fills with identical views. After a couple of seconds it has
+   marginalized the last keyframes that saw any **motion**: the information that pins velocity
+   and bias.
+2. With nothing in the image to tell it otherwise, a slow coherent mover in front of the camera
+   (a person walking past) can **drag** the estimate. The IMU knows better.
+
+**Detecting a standstill** needs both sensors to agree. The IMU: over 0.3 s, the bias-corrected
+mean rotation rate is below 0.005 rad/s, and the gyro's spread is within its white noise. The
+image: the median motion, since the last keyframe, of the features both frames see. Either alone
+is fooled: the gyro by a slow straight drive, the image by a scene that moves with the camera.
+It also needs **hysteresis**:
+* enter after 3 consecutive frames below 1.5 px;
+* stay while below 3 px;
+* leave at once on any IMU motion.
+
+The first version used one 1 px threshold. Pixel noise toggled it, which suppressed keyframes in
+bursts; the gaps loosened the moving-object gates, and in the test a passer-by dragged the
+estimate 1.2 m.
+
+**While still** (`estimator.standstill_*`):
+* keyframes come only every 1 s;
+* each gets a zero-velocity prior and, if the previous one was still too, a no-motion factor
+  between the two poses (ZUPT). The accelerometer and gyro biases then become observable,
+  which is the classic benefit of zero-velocity updates;
+* between keyframes the output is the held pose with zero velocity, not double-integrated IMU
+  noise. The ROS node publishes the same at the IMU rate.
+
+**Keyframes by information.** While moving, a keyframe is also deferred while the median
+feature motion since the last one is below 3 px (at most 0.3 s; earlier if tracks run low).
+SLAM Handbook §7.4.1: keyframes should come from new information, not a clock. Two safeguards
+were needed, both found with the stop-and-go test. Deferral is off while the last keyframe
+flagged moving features (M4). And it relies on standstill handling: while slowing down,
+keyframes thin out exactly when a slow passer-by can drag the estimate (93 cm in the test
+without standstill handling, 1.9 cm with it). The config warns if one is enabled without the
+other.
+
+Measured:
+* **Synthetic stop-and-go** (15 s stop, a box covering 30 % of the features moving in front):
+  still detected in 437 / 437 stopped frames, 0 false while moving; 14 instead of 145 keyframes
+  during the stop; drift while stopped 1.9 cm instead of 9.7 cm.
+* **12 benchmark sequences:** accuracy unchanged within noise (VIO 8.6 → 9.0 cm, SLAM 3.1 →
+  3.0 cm) and **31 % less computation** (median frame 49 → 34 ms), almost all from
+  information-based keyframes. TUM-VI is handheld and never still, so standstill changes nothing
+  there.
+
 ## 9. In Kestrel
 
 The window and marginalization of this chapter are **GTSAM's** `IncrementalFixedLagSmoother`.

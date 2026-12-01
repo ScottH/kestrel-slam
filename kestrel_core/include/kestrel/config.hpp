@@ -134,6 +134,10 @@ struct EstimatorConfig {
   /// interval only).
   double keyframe_min_parallax_px = 3.0;
   double keyframe_max_interval_s = 0.3;
+  /// ... but never while the scene moves: if the last keyframe flagged at least this many moving
+  /// / outlier features (M4), keyframes stay on the clock. Sparse keyframes loosen the
+  /// moving-object gates; a passer-by during a slow-down then dragged the estimate (test).
+  int keyframe_defer_max_outliers = 3;
 };
 
 /// Short-term dynamic-object handling.

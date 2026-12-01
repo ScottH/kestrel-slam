@@ -211,7 +211,8 @@ VioEstimator::Output VioEstimator::process(const FeatureFrame& frame,
     keyframe = dt >= cfg.standstill_keyframe_interval_s - 1e-6;
   } else if (keyframe && cfg.keyframe_min_parallax_px > 0 && out.parallax_px >= 0 &&
              out.parallax_px < cfg.keyframe_min_parallax_px &&
-             dt < cfg.keyframe_max_interval_s - 1e-6 && tracked >= cfg.min_keyframe_tracks) {
+             dt < cfg.keyframe_max_interval_s - 1e-6 && tracked >= cfg.min_keyframe_tracks &&
+             last_kf_outliers_ < cfg.keyframe_defer_max_outliers) {
     keyframe = false;  // nothing new to see yet
   }
 
@@ -373,6 +374,7 @@ void VioEstimator::addKeyframe(const FeatureFrame& frame,
   for (const auto& f : frame.features) kf_uv_[f.id] = f.left_rect;
   readKeyframeState(k);
   collectOutliers(k, out);
+  last_kf_outliers_ = static_cast<int>(out->outlier_ids.size());
   queueFactorRemovals();
 
   out->initialized = true;

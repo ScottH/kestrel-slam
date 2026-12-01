@@ -260,8 +260,9 @@ TEST(VioEstimator, StandstillHoldsThePoseAndAPasserByCannotDragIt) {
   opt.dynamic_fraction = 0.3;
   opt.dynamic_period_s = 8.0;  // slow: 0.6 m amplitude over 8 s
   const sim::SimWorld world(config, opt);
-  Config off = config;
+  Config off = config;  // the old behaviour: keyframes on the clock, no standstill handling
   off.estimator.standstill_enable = false;
+  off.estimator.keyframe_min_parallax_px = 0.0;
   const StopRun with = runStopAndGo(config, world, 6.0, 15.0);
   const StopRun without = runStopAndGo(off, world, 6.0, 15.0);
   std::printf(

@@ -299,7 +299,12 @@ estimate 1.2 m.
 
 **Keyframes by information.** While moving, a keyframe is also deferred while the median
 feature motion since the last one is below 3 px (at most 0.3 s; earlier if tracks run low).
-SLAM Handbook §7.4.1: keyframes should come from new information, not a clock.
+SLAM Handbook §7.4.1: keyframes should come from new information, not a clock. Two safeguards
+were needed, both found with the stop-and-go test. Deferral is off while the last keyframe
+flagged moving features (M4). And it relies on standstill handling: while slowing down,
+keyframes thin out exactly when a slow passer-by can drag the estimate (93 cm in the test
+without standstill handling, 1.9 cm with it). The config warns if one is enabled without the
+other.
 
 Measured:
 * **Synthetic stop-and-go** (15 s stop, a box covering 30 % of the features moving in front):

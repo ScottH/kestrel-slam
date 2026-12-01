@@ -183,7 +183,8 @@ class VioEstimator {
   std::unordered_map<int, cv::Point2f> kf_uv_;  ///< rectified features of the last keyframe
   bool kf_still_ = false;                       ///< the last keyframe was a standstill one
   bool standstill_ = false;                     ///< current standstill state (hysteresis)
-  int still_candidate_frames_ = 0;  ///< consecutive frames that looked still  ///< index k of the
+  int still_candidate_frames_ = 0;
+  int last_kf_outliers_ = 0;                     ///< moving / outlier features at the last keyframe  ///< consecutive frames that looked still  ///< index k of the
                                     ///< newest keyframe's variables X(k), V(k), B(k)
 
   /// Observations added at the latest keyframe, kept for the post-solve outlier check.

@@ -757,8 +757,8 @@ void LoopCloser::maybeRebuildVoxels(double t, bool force) {
   if (!force && mapping_.voxel_rebuild_scans_per_keyframe > 0) {
     voxels_->beginRebuild(poses);
     rebuild_started_ = std::chrono::steady_clock::now();
-    KLOG_INFO("voxel map: rebuilding " << voxels_->scans() << " scans in the background (correction up to "
-                                       << dt << " m)");
+    KLOG_INFO("voxel map: rebuilding "
+              << voxels_->scans() << " scans in the background (correction up to " << dt << " m)");
     return;
   }
   const auto t0 = std::chrono::steady_clock::now();

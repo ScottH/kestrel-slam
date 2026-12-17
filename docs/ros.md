@@ -170,6 +170,40 @@ All parameters are listed with `--help`. The important ones:
 * **Live vs. replay.** Live, loop closure runs in its own thread, so the odometry never waits for
   a pose-graph optimization. Replay (`deterministic`) runs it inline, like `run_vio`.
 
+### Where the time goes (profiling)
+
+With `output_dir` set, every run writes the time of each stage (wall-clock milliseconds):
+
+* `frame_timing.csv`: one row per processed frame. Front end (`preprocess`, `track`, `detect`,
+  `stereo`, total `frontend`), the smoother update (`solve`, keyframes), all of
+  `SlamSystem::addStereo` (`slam`), publishing (`publish`, and `map_publish` every `map_period_s`)
+  and the frame's whole turn on the worker thread (`total`). At 30 fps live, `total` must average
+  under 33 ms or frames are dropped (`queued` shows the backlog).
+* `keyframe_timing.csv`: one row per keyframe in the loop closer: ORB description (`describe`),
+  pose graph (`graph`), place recognition + verification + optimization (`detect`), dense stereo
+  (`disparity`, shared by persistence and the voxel map), `persistence`, voxel integration
+  (`voxels`), voxel rebuilds after loop closures (`rebuild`) and map points (`map_points`). Live
+  this runs in its own thread; in replays it is part of the frame's `slam` time.
+* `node_stats.json` → `timing_ms`: median, p95 and mean of every column.
+
+The office2 recording (69 s, 2063 frames, 501 keyframes), replayed (`deterministic`) and live
+(`deterministic:=false`, the bag at real time):
+
+| | laptop (Ryzen 7 3700U, 4 cores) | gpubox (i7-12700K, 20 threads) |
+|---|---|---|
+| replay, wall time / bag time | ≈ 1.9 (mean 63 ms / frame) | ≈ 0.8 (mean 26 ms / frame) |
+| live, frames processed | 1430 / 2063 (31 % dropped) | 1978 / 2063 (4 % dropped) |
+| live, worker mean / p95 per frame | 44.5 / 81 ms | 18.1 / 39 ms |
+| front end per frame (mean) | 22.6 ms (detect 11.1) | 9.6 ms (detect 5.8) |
+| smoother per keyframe (mean) | 37.8 ms | 16.9 ms |
+| map publish (every 2 s), p95 | 270 ms | 14 ms |
+| loop closer per keyframe (mean) | 156 ms (describe 40, voxels 64) | 58 ms (describe 14, voxels 20) |
+
+Findings: keyframes come every ~0.14 s (7 per second), so the smoother and the loop closer run 7
+times a second; the front end alone uses 2/3 of the laptop's frame budget; and `publishMap` runs
+on the worker thread and waits for `voxel_mutex_`, which the loop-closure thread holds while it
+integrates or rebuilds voxels (the 270 ms spikes that make the laptop drop frames).
+
 ## 5. Visualization
 
 Open `tools/foxglove/kestrel_ros_layout.json` in Foxglove (**Layouts → Import**). It shows:

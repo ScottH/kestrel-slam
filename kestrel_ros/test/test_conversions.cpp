@@ -7,6 +7,7 @@
 #include <sensor_msgs/point_cloud2_iterator.hpp>
 
 #include "kestrel_ros/conversions.hpp"
+#include "kestrel_ros/profile.hpp"
 
 using kestrel_ros::stampNs;
 using kestrel_ros::toStamp;
@@ -194,4 +195,19 @@ TEST(Conversions, MonotonicStampsRejectRepeatsAndOlderStamps) {
   EXPECT_FALSE(s.accept(150));  // older
   EXPECT_TRUE(s.accept(201));
   EXPECT_EQ(s.rejected(), 2);
+}
+
+TEST(Profile, SpreadGivesMedianP95AndMean) {
+  std::vector<double> v;
+  for (int i = 100; i >= 1; --i) v.push_back(i);  // unsorted on purpose
+  const auto s = kestrel_ros::spread(v);
+  EXPECT_DOUBLE_EQ(s.median, 50.0);  // index 0.5 * 99 = 49 → 50
+  EXPECT_DOUBLE_EQ(s.p95, 95.0);     // index 0.95 * 99 = 94 → 95
+  EXPECT_DOUBLE_EQ(s.mean, 50.5);
+  const auto empty = kestrel_ros::spread({});
+  EXPECT_EQ(empty.median, 0.0);
+  EXPECT_EQ(empty.mean, 0.0);
+  const std::string js = kestrel_ros::spreadJson({{"solve", {1.0, 2.0, 3.0}}}, "");
+  EXPECT_NE(js.find("\"solve\": {\"median\": 2, \"p95\": 2, \"mean\": 2}"), std::string::npos)
+      << js;
 }

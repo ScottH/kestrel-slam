@@ -458,6 +458,7 @@ int main(int argc, char** argv) {
     const double rss_growth_mb_per_min = slope(late) * 60.0;
     std::ofstream(out_dir / "run_stats.json")
         << "{\n  \"frames\": " << n << ",\n  \"keyframes\": " << keyframes
+        << ",\n  \"map_keyframes\": " << keyframes - slam.skippedKeyframes()
         << ",\n  \"resets\": " << resets << ",\n  \"outliers\": " << outliers
         << ",\n  \"loops\": " << loops
         << ",\n  \"loop_closure_async\": " << (async_loops ? "true" : "false")

@@ -38,7 +38,9 @@ class SlamSystem {
     VioEstimator::Output odometry;  ///< odometry result (odom frame)
     gtsam::Pose3 T_map_odom;        ///< current drift correction
     gtsam::Pose3 T_map_body;        ///< corrected pose (map frame)
-    int keyframe_id = -1;           ///< SLAM keyframe id if this frame was a keyframe
+    /// SLAM (map) keyframe id if this frame became one: an estimator keyframe that passed the
+    /// map keyframe selection (LoopClosureConfig::map_keyframe_*).
+    int keyframe_id = -1;
     /// T_map_odom / T_map_body are valid: always without a loaded map; with one, after
     /// relocalization.
     bool localized = true;
@@ -76,12 +78,19 @@ class SlamSystem {
   const VisualInertialOdometry& odometry() const { return odometry_; }
   /// Null when loop closure is disabled in the configuration.
   const LoopCloser* loopCloser() const { return loop_closer_.get(); }
+  /// Estimator keyframes that the map keyframe selection kept out of the map so far.
+  int skippedKeyframes() const { return skipped_keyframes_; }
 
  private:
   Config config_;
   VisualInertialOdometry odometry_;
   std::unique_ptr<LoopCloser> loop_closer_;
   int next_keyframe_id_ = 0;
+  /// Map keyframe selection by motion (LoopClosureConfig::map_keyframe_*).
+  bool isMapKeyframe(const VioEstimator::Output& odo, const FeatureFrame& frame) const;
+  std::optional<gtsam::Pose3> last_map_pose_;  ///< odom frame
+  double last_map_t_ = 0.0;
+  int skipped_keyframes_ = 0;
 };
 
 }  // namespace kestrel

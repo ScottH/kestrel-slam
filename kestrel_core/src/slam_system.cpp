@@ -5,6 +5,7 @@
 #include "kestrel/slam_system.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <stdexcept>
 
@@ -73,7 +74,11 @@ std::optional<SlamSystem::Output> SlamSystem::collect() {
   out.track_ms = result->track_ms;
   out.estimate_ms = result->estimate_ms;
   out.odometry = odo;
-  if (loop_closer_ && odo.initialized && odo.is_keyframe) {
+  if (loop_closer_ && odo.initialized && odo.is_keyframe && !isMapKeyframe(odo, out.frame)) {
+    ++skipped_keyframes_;
+  } else if (loop_closer_ && odo.initialized && odo.is_keyframe) {
+    last_map_pose_ = odo.state.pose();
+    last_map_t_ = odo.t;
     const auto t0 = std::chrono::steady_clock::now();
     out.keyframe_id = next_keyframe_id_++;
     loop_closer_->addKeyframe(
@@ -85,6 +90,22 @@ std::optional<SlamSystem::Output> SlamSystem::collect() {
   out.T_map_body = out.T_map_odom * odo.state.pose();
   out.localized = !loop_closer_ || loop_closer_->relocalized();
   return out;
+}
+
+bool SlamSystem::isMapKeyframe(const VioEstimator::Output& odo, const FeatureFrame& frame) const {
+  const auto& lc = config_.loop_closure;
+  if (lc.map_keyframe_min_distance_m <= 0 && lc.map_keyframe_min_angle_deg <= 0) return true;
+  if (!last_map_pose_ || odo.reset || !loop_closer_->relocalized()) return true;
+  if (odo.t - last_map_t_ >= lc.map_keyframe_max_interval_s - 1e-6) return true;
+  int stereo = 0;
+  for (const auto& f : frame.features) stereo += f.has_right ? 1 : 0;
+  if (stereo < config_.estimator.min_keyframe_tracks) return true;
+  const gtsam::Pose3 delta = last_map_pose_->between(odo.state.pose());
+  if (lc.map_keyframe_min_distance_m > 0 &&
+      delta.translation().norm() >= lc.map_keyframe_min_distance_m)
+    return true;
+  return lc.map_keyframe_min_angle_deg > 0 &&
+         delta.rotation().axisAngle().second >= lc.map_keyframe_min_angle_deg * M_PI / 180.0;
 }
 
 void SlamSystem::finish() {

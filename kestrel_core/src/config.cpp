@@ -291,6 +291,9 @@ void visit(V& v, LoopClosureConfig& c) {
   v.field("reloc_agreement_m", c.reloc_agreement_m);
   v.field("reloc_agreement_deg", c.reloc_agreement_deg);
   v.field("reloc_min_separation_s", c.reloc_min_separation_s);
+  v.field("map_keyframe_min_distance_m", c.map_keyframe_min_distance_m);
+  v.field("map_keyframe_min_angle_deg", c.map_keyframe_min_angle_deg);
+  v.field("map_keyframe_max_interval_s", c.map_keyframe_max_interval_s);
 }
 
 template <class V>
@@ -455,6 +458,11 @@ std::vector<std::string> Config::validate() const {
   require(loop_closure.ratio_test > 0 && loop_closure.ratio_test <= 1,
           "loop_closure.ratio_test must be in (0, 1]");
   require(loop_closure.min_bow_score > 0, "loop_closure.min_bow_score must be > 0");
+  require(
+      loop_closure.map_keyframe_min_distance_m >= 0 && loop_closure.map_keyframe_min_angle_deg >= 0,
+      "loop_closure.map_keyframe_min_distance_m / _angle_deg must be >= 0");
+  require(loop_closure.map_keyframe_max_interval_s > 0,
+          "loop_closure.map_keyframe_max_interval_s must be > 0");
   require(loop_closure.odometry_sigma_rot > 0 && loop_closure.odometry_sigma_trans > 0 &&
               loop_closure.loop_sigma_rot > 0 && loop_closure.loop_sigma_trans > 0,
           "loop_closure sigmas must be > 0");

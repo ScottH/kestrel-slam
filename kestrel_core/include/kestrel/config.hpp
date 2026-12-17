@@ -236,6 +236,16 @@ struct LoopClosureConfig {
   /// construction: on TUM-VI room5 started mid-motion (unconverged, tilted VIO) that accepted a
   /// relocalization 15° off, which the fixed map then could not undo.
   double reloc_min_separation_s = 1.0;
+  /// Map keyframes by motion (M10): of the estimator's keyframes (which run on a clock, as the
+  /// IMU preintegration and the smoother window need), only those that moved at least
+  /// `map_keyframe_min_distance_m` OR turned at least `map_keyframe_min_angle_deg` since the last
+  /// map keyframe go to loop closure, the persistence filters and the voxel map. Also always:
+  /// after `map_keyframe_max_interval_s`, when fewer than `estimator.min_keyframe_tracks` stereo
+  /// tracks remain, after an estimator reset, and while a loaded map is not yet relocalized
+  /// (every candidate helps). 0 / 0: every estimator keyframe (the previous behaviour).
+  double map_keyframe_min_distance_m = 0.0;
+  double map_keyframe_min_angle_deg = 0.0;
+  double map_keyframe_max_interval_s = 2.0;
 };
 
 /// Lifelong map management and the dense voxel map.

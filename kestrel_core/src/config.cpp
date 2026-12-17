@@ -230,6 +230,7 @@ void visit(V& v, EstimatorConfig& c) {
   v.field("min_depth_m", c.min_depth_m);
   v.field("max_depth_m", c.max_depth_m);
   v.field("init_static_window_s", c.init_static_window_s);
+  v.field("pipelined", c.pipelined);
   v.field("init_velocity_sigma", c.init_velocity_sigma);
   v.field("init_accel_bias_sigma", c.init_accel_bias_sigma);
   v.field("init_gyro_bias_sigma", c.init_gyro_bias_sigma);

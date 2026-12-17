@@ -331,6 +331,7 @@ derived above. Kestrel's `VioEstimator` contributes the policy.
 | Keyframe policy (interval or too few tracked landmarks) | `VioEstimator::process()` (M3) |
 | Static initialization (gravity → roll/pitch; gyro bias only if really still) | `VioEstimator::initializeStatic()` (M3) |
 | Pipeline wiring (IMU buffer → tracker → estimator, outlier feedback, IMU-rate prediction) | `kestrel/odometry.hpp` (M3) |
+| Estimator on its own thread beside the front end; feedback exactly one frame late, so still deterministic | `estimator.pipelined`, `track()` / `start()` / `collect()` in `kestrel/odometry.hpp`; `test/test_odometry.cpp`; [performance.md §5](../performance.md) (M10) |
 | Synthetic end-to-end tests (circle, static start, outliers, determinism) | `test/test_vio_estimator.cpp`, `test/sim_world.hpp` (M3) |
 | Real-data runner and scoring | `run_vio`, `tools/evaluate.py`, `tools/regression_report.py`, `tools/analyze_loops.py`; results in `docs/benchmarks.md` |
 

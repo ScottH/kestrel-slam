@@ -88,13 +88,17 @@ struct FrontendConfig {
   bool use_clahe = true;              ///< contrast-limited histogram equalization (helps IR images)
   bool gyro_aided_prediction = true;  ///< predict feature motion from gyro rotation
   /// Find new corners on the half-resolution pyramid level, then refine them at full resolution
-  /// (cornerSubPix). ~4× less work for the corner response (docs/ros.md §4).
+  /// (cornerSubPix). ~4× less work for the corner response (docs/performance.md).
   bool detect_half_resolution = false;
 };
 
 /// Sliding-window visual-inertial estimator.
 struct EstimatorConfig {
-  double smoother_lag_s = 2.0;        ///< length of the fixed-lag smoothing window
+  double smoother_lag_s = 2.0;  ///< length of the fixed-lag smoothing window
+  /// Run the estimator on its own thread while the front end tracks the next frame. The
+  /// estimator's feedback (gyro bias, outlier tracks, dynamic heat) then reaches the front end
+  /// one frame later; still deterministic. Pays off when frames queue up (slow CPUs, replays).
+  bool pipelined = false;
   double keyframe_interval_s = 0.1;   ///< a frame becomes a keyframe this long after the last one
   int min_keyframe_tracks = 40;       ///< ... or earlier, when fewer stereo tracks than this remain
   double observation_sigma_px = 1.0;  ///< stereo/mono reprojection noise std-dev

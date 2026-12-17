@@ -4,6 +4,7 @@
 
 #include "kestrel/slam_system.hpp"
 
+#include <chrono>
 #include <filesystem>
 #include <stdexcept>
 
@@ -55,16 +56,33 @@ void SlamSystem::saveMap(const std::string& path, const std::string& session_nam
 
 std::optional<SlamSystem::Output> SlamSystem::addStereo(double t, const cv::Mat& left,
                                                         const cv::Mat& right, const cv::Mat& mask) {
-  const auto odo = odometry_.addStereo(t, left, right, mask);
-  if (!odo) return std::nullopt;
+  if (odometry_.started()) throw std::logic_error("addStereo: a started frame was not collected");
+  if (!track(t, left, right, mask)) return std::nullopt;
+  start();
+  return collect();
+}
+
+std::optional<SlamSystem::Output> SlamSystem::collect() {
+  auto result = odometry_.collect();
+  if (!result) return std::nullopt;
+  const auto& odo = result->odometry;
   Output out;
-  out.odometry = *odo;
-  if (loop_closer_ && odo->initialized && odo->is_keyframe) {
+  out.t = result->t;
+  out.left = result->left;
+  out.frame = std::move(result->frame);
+  out.track_ms = result->track_ms;
+  out.estimate_ms = result->estimate_ms;
+  out.odometry = odo;
+  if (loop_closer_ && odo.initialized && odo.is_keyframe) {
+    const auto t0 = std::chrono::steady_clock::now();
     out.keyframe_id = next_keyframe_id_++;
-    loop_closer_->addKeyframe({out.keyframe_id, odo->t, odo->state.pose(), left, right});
+    loop_closer_->addKeyframe(
+        {out.keyframe_id, odo.t, odo.state.pose(), result->left, result->right});
+    out.loop_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   }
   out.T_map_odom = loop_closer_ ? loop_closer_->mapFromOdom() : gtsam::Pose3();
-  out.T_map_body = out.T_map_odom * odo->state.pose();
+  out.T_map_body = out.T_map_odom * odo.state.pose();
   out.localized = !loop_closer_ || loop_closer_->relocalized();
   return out;
 }

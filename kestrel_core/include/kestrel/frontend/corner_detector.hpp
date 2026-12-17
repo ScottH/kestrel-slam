@@ -4,7 +4,7 @@
 //
 // cv::goodFeaturesToTrack computes the min-eigenvalue response over the whole image at once. At
 // 848×480 its intermediate float images (~5 MB) overflow a laptop's L3 cache and the response
-// takes ~11 ms, against ~2.5 ms at 848×240 (docs/ros.md §4). detectCorners computes the same
+// takes ~11 ms, against ~2.5 ms at 848×240 (docs/performance.md). detectCorners computes the same
 // response in horizontal strips that stay in cache (each strip overlaps its neighbours by the
 // filters' reach, so the values match to float rounding, ~1e-8 of the maximum), then selects
 // corners exactly as OpenCV 4.6's goodFeaturesToTrack does.

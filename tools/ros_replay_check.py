@@ -5,6 +5,7 @@
     # inside the dev container, after `colcon build` (ROS and /ws/install sourced):
     tools/ros_replay_check.py                         # the CI clip (TUM-VI room1, 40 s)
     tools/ros_replay_check.py --dataset tumvi/room2_512_16 --config kestrel_core/config/tumvi_512.yaml
+    tools/ros_replay_check.py --set estimator.pipelined=true --out /data/results/ros_replay_pipelined
 
 Steps:
   1. Converts the dataset to a Gemini-layout bag (tools/asl_to_bag.py) unless it exists.
@@ -309,6 +310,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--dataset', default='ci/tumvi_room1_40s', help='under $KESTREL_DATA/datasets')
     ap.add_argument('--config', default='kestrel_core/config/tumvi_512.yaml')
+    ap.add_argument('--set', action='append', default=[], metavar='SECTION.KEY=VALUE',
+                    help='override a config value for both runs (YAML value), e.g. '
+                    'estimator.pipelined=true')
     ap.add_argument('--bag', type=pathlib.Path, help='default: $KESTREL_DATA/bags/<dataset name>')
     ap.add_argument('--out', type=pathlib.Path, default=DATA / 'results' / 'ros_replay_check')
     ap.add_argument('--rate', default='1.0', help='bag playback rate (results do not depend on it)')
@@ -330,6 +334,18 @@ def main() -> int:
     config = REPO / a.config
     bag = a.bag or DATA / 'bags' / pathlib.Path(a.dataset).name
     a.out.mkdir(parents=True, exist_ok=True)
+    if a.set:  # run_vio and the node get the same modified copy
+        import yaml
+        cfg = yaml.safe_load(config.read_text())
+        for item in a.set:
+            dotted, _, value = item.partition('=')
+            node = cfg
+            *parents, leaf = dotted.split('.')
+            for k in parents:
+                node = node.setdefault(k, {})
+            node[leaf] = yaml.safe_load(value)
+        config = a.out / 'config.yaml'
+        config.write_text(yaml.safe_dump(cfg))
     offline, ros = a.out / 'offline', a.out / 'ros'
     failures = []
 

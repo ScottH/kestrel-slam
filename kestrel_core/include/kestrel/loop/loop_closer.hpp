@@ -126,6 +126,16 @@ class LoopCloser {
   /// map, meaningless until relocalized()).
   gtsam::Pose3 mapFromOdom() const;
   std::vector<LoopEvent> loops() const;
+
+  /// Where the time of one keyframe went (milliseconds, wall clock). `disparity` (the dense
+  /// stereo shared by persistence and the voxel map) is not included in those two.
+  struct KeyframeTiming {
+    double t = 0.0;  ///< keyframe time
+    double describe = 0, graph = 0, detect = 0, disparity = 0, persistence = 0, voxels = 0,
+           rebuild = 0, map_points = 0, total = 0;
+  };
+  /// One entry per processed keyframe (profiling, M10).
+  std::vector<KeyframeTiming> keyframeTimings() const;
   /// Optimized keyframe poses in the map frame: (keyframe id, time, pose). By default only the
   /// current session's keyframes (those already in the graph).
   std::vector<std::tuple<int, double, gtsam::Pose3>> keyframePoses(bool include_map = false) const;
@@ -279,6 +289,7 @@ class LoopCloser {
   std::map<int, gtsam::Pose3> optimized_;  // keyframe id → map pose
   std::map<int, double> times_;            // keyframe id → time
   std::vector<LoopEvent> loops_;
+  std::vector<KeyframeTiming> timings_;  ///< guarded by state_mutex_
   gtsam::Pose3 T_map_odom_;
   bool relocalized_ = false;
   double relocalization_t_ = -1.0;

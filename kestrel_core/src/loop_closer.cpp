@@ -668,9 +668,26 @@ void LoopCloser::optimize(int iterations) {
 // Per-keyframe pipeline (steps 1–5)
 // ------------------------------------------------------------------------------------------------
 
+std::vector<LoopCloser::KeyframeTiming> LoopCloser::keyframeTimings() const {
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  return timings_;
+}
+
 void LoopCloser::process(KeyframeInput kf) {
+  using Clock = std::chrono::steady_clock;
+  const auto start = Clock::now();
+  auto mark = start;
+  const auto lap = [&mark]() {  // milliseconds since the previous lap
+    const auto now = Clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(now - mark).count();
+    mark = now;
+    return ms;
+  };
+  KeyframeTiming timing;
+  timing.t = kf.t;
   const int id = id_offset_ + kf.id;
   Record record{id, session_, kf.t, kf.T_odom_body, describe(kf.left, kf.right), PointStates{}};
+  timing.describe = lap();
   record.states =
       PointStates::fresh(record.features, kf.t, mapping_.persistence_expected_lifetime_s);
   const bool first_of_session = last_id_ < 0 || records_.at(last_id_).session != session_;
@@ -687,21 +704,33 @@ void LoopCloser::process(KeyframeInput kf) {
   const int previous_id = first_of_session ? -1 : last_id_;
   last_id_ = id;
   optimize(0);
+  timing.graph = lap();
   detectLoop(records_.at(id), previous_id);
+  timing.detect = lap();
   // Persistence and the voxel map both need Q's dense disparity: compute it at most once.
   cv::Mat disparity;
   bool computed = false;
   const std::function<cv::Mat()> lazy = [&]() {
     if (!computed) {
+      const auto t0 = Clock::now();
       disparity = observer_->disparity(kf.left, kf.right);
+      timing.disparity = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
       computed = true;
     }
     return disparity;
   };
   updatePersistence(id, kf.left, lazy);
+  timing.persistence = lap() - timing.disparity;  // whichever stage asks first pays for it
+  const double disparity_before_voxels = timing.disparity;
   updateVoxels(id, lazy);
+  timing.voxels = lap() - (timing.disparity - disparity_before_voxels);
   stepVoxelRebuild();
+  timing.rebuild = lap();
   refreshMapPoints(kf.t);
+  timing.map_points = lap();
+  timing.total = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  timings_.push_back(timing);
 }
 
 // ------------------------------------------------------------------------------------------------

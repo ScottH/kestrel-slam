@@ -91,6 +91,7 @@ class SlamSystem {
   std::optional<gtsam::Pose3> last_map_pose_;  ///< odom frame
   double last_map_t_ = 0.0;
   int skipped_keyframes_ = 0;
+  int span_ = 1;  ///< estimator keyframes since the last map keyframe (incl. this one)
 };
 
 }  // namespace kestrel

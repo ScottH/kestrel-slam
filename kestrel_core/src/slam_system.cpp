@@ -76,13 +76,15 @@ std::optional<SlamSystem::Output> SlamSystem::collect() {
   out.odometry = odo;
   if (loop_closer_ && odo.initialized && odo.is_keyframe && !isMapKeyframe(odo, out.frame)) {
     ++skipped_keyframes_;
+    ++span_;
   } else if (loop_closer_ && odo.initialized && odo.is_keyframe) {
     last_map_pose_ = odo.state.pose();
     last_map_t_ = odo.t;
     const auto t0 = std::chrono::steady_clock::now();
     out.keyframe_id = next_keyframe_id_++;
     loop_closer_->addKeyframe(
-        {out.keyframe_id, odo.t, odo.state.pose(), result->left, result->right});
+        {out.keyframe_id, odo.t, odo.state.pose(), result->left, result->right, span_});
+    span_ = 1;
     out.loop_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   }

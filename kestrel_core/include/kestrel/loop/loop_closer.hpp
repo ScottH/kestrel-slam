@@ -91,6 +91,10 @@ struct KeyframeInput {
   double t = 0.0;
   gtsam::Pose3 T_odom_body;  ///< odometry estimate of the body pose
   cv::Mat left, right;       ///< raw 8-bit images
+  /// Estimator keyframes since the previous keyframe given here (1: none skipped). With map
+  /// keyframes by motion (LoopClosureConfig::map_keyframe_*) one odometry edge stands for
+  /// `odometry_span` estimator steps, so its sigmas grow by √span, as chaining them would.
+  int odometry_span = 1;
 };
 
 /// A verified loop closure.
@@ -227,6 +231,7 @@ class LoopCloser {
     PointStates states;    ///< persistence of each point (M7)
     bool stale = false;    ///< most points gone: not used for place recognition
     bool changed = false;  ///< its view of the map had many misses (keep it in the map)
+    int odometry_span = 1;  ///< KeyframeInput::odometry_span
   };
 
   void process(KeyframeInput keyframe);

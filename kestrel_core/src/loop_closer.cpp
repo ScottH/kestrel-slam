@@ -586,9 +586,10 @@ void LoopCloser::addAttitude(gtsam::NonlinearFactorGraph* graph, int id,
 // ------------------------------------------------------------------------------------------------
 
 MapEdge LoopCloser::odometryEdge(const Record& from, const Record& to) const {
+  const double scale = std::sqrt(static_cast<double>(std::max(1, to.odometry_span)));
   const gtsam::Vector6 sigmas =
-      (gtsam::Vector6() << gtsam::Vector3::Constant(config_.odometry_sigma_rot),
-       gtsam::Vector3::Constant(config_.odometry_sigma_trans))
+      (gtsam::Vector6() << gtsam::Vector3::Constant(config_.odometry_sigma_rot * scale),
+       gtsam::Vector3::Constant(config_.odometry_sigma_trans * scale))
           .finished();
   return MapEdge{from.id, to.id, from.T_odom_body.between(to.T_odom_body), sigmas, false};
 }
@@ -603,12 +604,10 @@ void LoopCloser::addOdometryNode(const Record& r) {
   } else {
     const Record& prev = records_.at(last_id_);
     const gtsam::Pose3 relative = prev.T_odom_body.between(r.T_odom_body);
-    const auto noise = gtsam::noiseModel::Diagonal::Sigmas(
-        (gtsam::Vector6() << gtsam::Vector3::Constant(config_.odometry_sigma_rot),
-         gtsam::Vector3::Constant(config_.odometry_sigma_trans))
-            .finished());
-    graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(K(last_id_), K(r.id), relative, noise);
-    edges_.push_back(odometryEdge(prev, r));
+    const MapEdge edge = odometryEdge(prev, r);
+    graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
+        K(last_id_), K(r.id), relative, gtsam::noiseModel::Diagonal::Sigmas(edge.sigmas));
+    edges_.push_back(edge);
     addAttitude(&graph, r.id, r.T_odom_body);
     // Initial guess: chain the relative motion onto the previous OPTIMIZED pose.
     gtsam::Pose3 prev_map;
@@ -688,6 +687,7 @@ void LoopCloser::process(KeyframeInput kf) {
   timing.t = kf.t;
   const int id = id_offset_ + kf.id;
   Record record{id, session_, kf.t, kf.T_odom_body, describe(kf.left, kf.right), PointStates{}};
+  record.odometry_span = kf.odometry_span;
   timing.describe = lap();
   record.states =
       PointStates::fresh(record.features, kf.t, mapping_.persistence_expected_lifetime_s);

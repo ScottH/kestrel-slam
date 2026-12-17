@@ -735,7 +735,9 @@ of guessing.
         `node_stats.json` → `timing_ms`; `docs/ros.md` §4): office2 on the laptop and gpubox
   - [x] Map publishing off the worker thread (it waited for the voxel lock); Gemini config
         `keyframe_interval_s: 0.2` (laptop live office2: 31 % → 2.5 % frames dropped)
-  - [ ] Cheaper detection (11 ms / frame on the laptop); pipeline the smoother with the front end
+  - [x] Cheaper detection: Shi–Tomasi response in cache-sized strips (same corners) and, in the
+        Gemini config, on the half-resolution level (laptop: 10.7 → 2.6 ms / frame)
+  - [ ] Pipeline the smoother with the front end
 - [ ] Regression guard in CI: see "Regression testing" (quick CI regression test)
 - [ ] Metrics beyond ATE in `regression_report.py` (📖 HB §18.8, p. 545–547; §II.3, p. 191–192;
       `tools/metrics.py`, results in `docs/benchmarks.md`):

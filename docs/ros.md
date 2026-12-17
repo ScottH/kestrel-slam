@@ -224,6 +224,24 @@ ATE barely moves (VIO 0.090 → 0.091 m, SLAM final 0.030 → 0.033 m) and media
 halves (15 → 8 ms), but 5 of 12 sequences exceed the tolerances (fast EuRoC MH_04/05; TUM-VI
 room5 gains 3 wrong loops). So only the Gemini configuration uses it.
 
+Feature detection (`detect` above, laptop, office2 live, mean per frame):
+
+| | detect | front end | worker total |
+|---|---|---|---|
+| `cv::goodFeaturesToTrack` | 10.7 ms | 21.0 ms | 25.1 ms |
+| response in cache-sized strips (`detectCorners`) | 8.2 ms | 18.2 ms | 22.2 ms |
+| + `frontend.detect_half_resolution` (Gemini config) | 2.6 ms | 13.0 ms | 17.5 ms |
+
+At 848×480, `cv::cornerMinEigenVal` (most of `goodFeaturesToTrack`) keeps ~5 MB of float images,
+more than the laptop's L3 cache: 11 ms, against 5.3 ms at 832×480. Strips of 64 rows give the
+same response to float rounding; on the benchmarks 34 of 36 runs were byte-identical and all
+metrics unchanged. Half resolution (the response on the pyramid's level 1, corners refined at full
+resolution): mean ATE VIO 0.090 → 0.087 m, SLAM final 0.030 → 0.030 m, loops and wrong loops
+unchanged; VIO ATE exceeds the tolerance on 3 of 12 sequences and improves by 20–30 % on others,
+the usual run-to-run spread of single-sequence odometry. On the office recordings (replay) the
+loop-corrected end-point error is 0.126 → 0.098 m (office_loop) and 0.114 → 0.094 m (office2).
+The dataset configurations keep full resolution (their baselines are unchanged).
+
 ## 5. Visualization
 
 Open `tools/foxglove/kestrel_ros_layout.json` in Foxglove (**Layouts → Import**). It shows:

@@ -38,6 +38,10 @@ estimator:
   keyframe_interval_s: 0.2
 
 frontend:
+  # New corners from the half-resolution pyramid level, refined at full resolution: detection
+  # 8.2 → 2.6 ms / frame on a 4-core laptop; office loops end 0.10 m from the start either way
+  # (docs/ros.md §4).
+  detect_half_resolution: true
   max_features: 200
   use_clahe: true     # IR images are often low-contrast
 

@@ -14,7 +14,10 @@ int32 landmarks_in_window
 int32 tracked_features
 int32 outliers
 
-float64 frame_ms          # processing time of this frame
+float64 frame_ms          # processing time of this frame (front end + estimator + inline loop closure)
+float64 frontend_ms       # front end (feature tracking) of this frame
+float64 estimator_ms      # estimator of this frame; with estimator.pipelined it runs on its own
+                          # thread while the next frame's front end runs
 float64 solve_ms          # estimator solve (keyframes)
 float64 latency_ms        # from the frame's arrival at the node to this message (queue + processing)
 int32 queue_frames        # frames waiting to be processed

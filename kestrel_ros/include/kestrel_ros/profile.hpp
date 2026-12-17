@@ -23,9 +23,12 @@ struct FrameTiming {
   double preprocess = 0, track = 0, detect = 0, stereo = 0;  ///< front end (FrontendStats)
   double frontend = 0;                                       ///< front-end total
   double solve = 0;                                          ///< smoother update (keyframes)
-  double slam = 0;     ///< whole SlamSystem::addStereo (front end + smoother + rest)
+  double estimator = 0;  ///< the estimator's whole turn (solve + bookkeeping)
+  /// Front end + estimator + inline loop closure. With estimator.pipelined the estimator runs
+  /// beside the next frame's front end, so the stages overlap (see `worker` in node_stats.json).
+  double slam = 0;
   double publish = 0;  ///< odometry, TF, status, images (and covariance request)
-  double total = 0;    ///< the frame's whole turn on the worker thread
+  double total = 0;    ///< slam + publish: the frame's compute time
 };
 
 /// Median, 95th percentile and mean of `values` ({0, 0, 0} when empty).

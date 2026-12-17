@@ -89,7 +89,7 @@ docker compose run --rm slam --bag /data/bags/tumvi_room1 \
 | `~/voxels` | `sensor_msgs/PointCloud2` | ≤ 0.5 Hz | occupied voxels, field `height` above the floor |
 | `~/map_points` | `sensor_msgs/PointCloud2` | ≤ 0.5 Hz | sparse map, field `persistence` (M7) |
 | `~/changes` | `visualization_msgs/MarkerArray` | on change | appeared (green) / disappeared (red) voxels, kept for 2 min |
-| `~/status` | `kestrel_interfaces/Status` | every frame | health: initialized / localized / reset, tracking, timing, latency, backlog, map size |
+| `~/status` | `kestrel_interfaces/Status` | every frame | health: initialized / localized / reset, tracking, timing (frame, front end, estimator, solve), latency, backlog, map size |
 
 `~` is the node name, `/kestrel`. The clouds are computed only while someone subscribes.
 
@@ -169,6 +169,11 @@ All parameters are listed with `--help`. The important ones:
   keyframe rather than extrapolate.
 * **Live vs. replay.** Live, loop closure runs in its own thread, so the odometry never waits for
   a pose-graph optimization. Replay (`deterministic`) runs it inline, like `run_vio`.
+* **Estimator beside the front end** (`estimator.pipelined`, on in the Gemini config). The
+  estimator of one frame runs on its own thread while the worker tracks the next one; its feedback
+  to the front end arrives one frame late, always, so replays stay byte-identical to `run_vio`.
+  Live, a result is collected as soon as no new frame waits, so results are not held back when
+  there is no backlog ([performance.md §5](performance.md#5-the-estimator-beside-the-front-end-pr-30)).
 * **Map topics on their own thread.** Every `map_period_s` (on a keyframe) the worker only asks;
   a map thread builds and publishes the path, pose graph, points, voxels and grid. A voxel
   snapshot waits for the voxel lock, which the loop closer holds while it integrates or rebuilds;
@@ -179,10 +184,13 @@ All parameters are listed with `--help`. The important ones:
 With `output_dir` set, every run writes the time of each stage (wall-clock milliseconds):
 
 * `frame_timing.csv`: one row per processed frame. Front end (`preprocess`, `track`, `detect`,
-  `stereo`, total `frontend`), the smoother update (`solve`, keyframes), all of
-  `SlamSystem::addStereo` (`slam`), publishing (`publish`) and the frame's whole turn on the
-  worker thread (`total`). At 30 fps live, `total` must average
-  under 33 ms or frames are dropped (`queued` shows the backlog).
+  `stereo`, total `frontend`), the smoother update (`solve`, keyframes), the estimator's whole
+  turn (`estimator`), front end + estimator + inline loop closure (`slam`), publishing
+  (`publish`) and `total` = `slam` + `publish`. `queued` shows the backlog.
+* `node_stats.json` → `timing_ms.worker_busy_per_frame`: the worker thread's real load per frame.
+  At 30 fps live it must stay under 33 ms or frames are dropped. Without `estimator.pipelined`
+  it equals the mean `total`; with it, it is smaller, because the estimator runs on its own
+  thread beside the next frame's front end.
 * `keyframe_timing.csv`: one row per keyframe in the loop closer: ORB description (`describe`),
   pose graph (`graph`), place recognition + verification + optimization (`detect`), dense stereo
   (`disparity`, shared by persistence and the voxel map), `persistence`, voxel integration
@@ -191,56 +199,8 @@ With `output_dir` set, every run writes the time of each stage (wall-clock milli
 * `node_stats.json` → `timing_ms`: median, p95 and mean of every column, and of the map thread's
   publishes (`map_thread.publish`).
 
-The office2 recording (69 s, 2063 frames, 501 keyframes), replayed (`deterministic`) and live
-(`deterministic:=false`, the bag at real time):
-
-| | laptop (Ryzen 7 3700U, 4 cores) | gpubox (i7-12700K, 20 threads) |
-|---|---|---|
-| replay, wall time / bag time | ≈ 1.9 (mean 63 ms / frame) | ≈ 0.8 (mean 26 ms / frame) |
-| live, frames processed | 1430 / 2063 (31 % dropped) | 1978 / 2063 (4 % dropped) |
-| live, worker mean / p95 per frame | 44.5 / 81 ms | 18.1 / 39 ms |
-| front end per frame (mean) | 22.6 ms (detect 11.1) | 9.6 ms (detect 5.8) |
-| smoother per keyframe (mean) | 37.8 ms | 16.9 ms |
-| map publish (every 2 s), p95 | 270 ms | 14 ms |
-| loop closer per keyframe (mean) | 156 ms (describe 40, voxels 64) | 58 ms (describe 14, voxels 20) |
-
-Findings: keyframes came every ~0.14 s (7 per second), so the smoother and the loop closer ran 7
-times a second; the front end alone uses 2/3 of the laptop's frame budget; and `publishMap` ran
-on the worker thread and waited for `voxel_mutex_`, which the loop-closure thread holds while it
-integrates or rebuilds voxels (the 270 ms spikes that made the laptop drop frames).
-
-What was done about it (laptop, office2 live):
-
-| | frames dropped | worker mean / p95 | end-point error (map) | loops |
-|---|---|---|---|---|
-| before | 30.7 % | 44.5 / 81 ms | 0.32 m | 2 |
-| map topics on their own thread | 9.1 % | 32.1 / 75 ms | 0.30 m | 2 |
-| + `keyframe_interval_s: 0.2` (Gemini config) | 2.5 % | 23.4 / 47 ms | 0.11 m | 2 |
-| (0.25 instead: loop closure missed the loop) | 2.6 % | 23.0 / 42 ms | 0.42 m | 0 |
-
-On the 122 s office loop (replay) 0.2 gives 0.126 m end-point error vs 0.137 m with 0.1. The
-regression suite (EuRoC + TUM-VI, 3 starts each) does not support 0.2 as a global default: mean
-ATE barely moves (VIO 0.090 → 0.091 m, SLAM final 0.030 → 0.033 m) and median time per frame
-halves (15 → 8 ms), but 5 of 12 sequences exceed the tolerances (fast EuRoC MH_04/05; TUM-VI
-room5 gains 3 wrong loops). So only the Gemini configuration uses it.
-
-Feature detection (`detect` above, laptop, office2 live, mean per frame):
-
-| | detect | front end | worker total |
-|---|---|---|---|
-| `cv::goodFeaturesToTrack` | 10.7 ms | 21.0 ms | 25.1 ms |
-| response in cache-sized strips (`detectCorners`) | 8.2 ms | 18.2 ms | 22.2 ms |
-| + `frontend.detect_half_resolution` (Gemini config) | 2.6 ms | 13.0 ms | 17.5 ms |
-
-At 848×480, `cv::cornerMinEigenVal` (most of `goodFeaturesToTrack`) keeps ~5 MB of float images,
-more than the laptop's L3 cache: 11 ms, against 5.3 ms at 832×480. Strips of 64 rows give the
-same response to float rounding; on the benchmarks 34 of 36 runs were byte-identical and all
-metrics unchanged. Half resolution (the response on the pyramid's level 1, corners refined at full
-resolution): mean ATE VIO 0.090 → 0.087 m, SLAM final 0.030 → 0.030 m, loops and wrong loops
-unchanged; VIO ATE exceeds the tolerance on 3 of 12 sequences and improves by 20–30 % on others,
-the usual run-to-run spread of single-sequence odometry. On the office recordings (replay) the
-loop-corrected end-point error is 0.126 → 0.098 m (office_loop) and 0.114 → 0.094 m (office2).
-The dataset configurations keep full resolution (their baselines are unchanged).
+What these numbers showed, every change made since and what each bought (map thread, fewer
+keyframes, cheaper detection, the pipelined estimator): [performance.md](performance.md).
 
 ## 5. Visualization
 
@@ -249,7 +209,7 @@ Open `tools/foxglove/kestrel_ros_layout.json` in Foxglove (**Layouts → Import*
 * **3D (map)**: top-down Nav2 grid, voxels coloured by height, changes, the corrected path;
 * the left IR image;
 * **state timeline**: initialized, localized, resets, skipped laser frames;
-* **plots**: timing (frame, solve, latency), tracking (features, landmarks, outliers), and map
+* **plots**: timing (frame, front end, estimator, solve, latency), tracking (features, landmarks, outliers), and map
   (voxels, changes, pruned points, loops);
 * the ROS log.
 

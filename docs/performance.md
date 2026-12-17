@@ -1,0 +1,224 @@
+# Performance: where the time goes, and what was done about it (M10)
+
+Kestrel must keep up with the camera. At 30 frames per second a frame's turn on the worker thread
+has to average under 33 ms; otherwise frames queue up and live runs drop them. This page records
+how the time was measured, every change made to save it, what each change bought, what it cost in
+accuracy, and the ideas that did not work. Newest work is at the end of the history.
+
+Machines used throughout:
+
+| | CPU | role |
+|---|---|---|
+| laptop | Ryzen 7 3700U: 4 cores / 8 threads, 4 MB L3 | the slowest machine Kestrel runs on today; stands in for a Jetson |
+| gpubox | i7-12700K: 20 threads, RTX 3060 | regression sweeps (8 runs in parallel) |
+
+## How a change is judged
+
+1. **Profile first.** Every run of the ROS node with `output_dir` writes the time of each stage
+   (`frame_timing.csv`, `keyframe_timing.csv`, `node_stats.json` → `timing_ms`; see
+   [ros.md §4](ros.md#where-the-time-goes-profiling)). `run_vio` writes `frame_ms_*`, `solve_ms_*`
+   and the run's wall time `wall_s` to `run_stats.json`. The test case is the office2 recording
+   (Gemini 335Lg, 69 s, 2063 frames): replayed (`deterministic`, every frame processed) and live
+   (`deterministic:=false`, the bag at real time, frames dropped when the worker falls behind).
+2. **Accuracy guard.** `tools/regression_report.py --starts 0 4 8` runs EuRoC and TUM-VI
+   (12 sequences, 3 start frames each), compared with a run of the old code from the same starts.
+   One run of one sequence is chaotic (odometry ATE moves by ±50 % between start frames), so the
+   averages decide. Tolerances: ATE +15 % or +5 mm, no new wrong loops.
+3. **Determinism.** A replay gives byte-identical results to `run_vio` (`tools/ros_replay_check.py`,
+   in CI). A speed-up may change *when* things run, never the result of a given configuration.
+4. **Where it goes.** A change that helps on the camera but fails the guard on the datasets goes
+   into the camera's configuration only (`kestrel_ros/config/gemini_335lg.yaml`). The dataset
+   configurations, and the baselines measured with them, stay as they are.
+
+## History
+
+Laptop, office2 live unless noted. "Worker" is a frame's whole turn on the worker thread (mean).
+
+| # | PR | change | applies to | effect | accuracy |
+|---|---|---|---|---|---|
+| 0 | #27 | per-stage timing | node | measured: **30.7 % of frames dropped**, worker 44.5 ms | — |
+| 1 | #28 | map topics on their own thread | node | dropped 30.7 → 9.1 %, worker 44.5 → 32.1 ms | unchanged |
+| 2 | #28 | `keyframe_interval_s: 0.2` (default 0.1) | Gemini config | dropped 9.1 → 2.5 %, worker 32.1 → 23.4 ms | office loops better; datasets 5 / 12 beyond tolerance |
+| 3 | #29 | Shi–Tomasi response in cache-sized strips | all | detection 10.7 → 8.2 ms | the same to float rounding |
+| 4 | #29 | detection on half resolution | Gemini config | detection 8.2 → 2.6 ms, worker → 17.5 ms; no frame dropped after start-up | office loops better; datasets 3 / 12 beyond tolerance, mean better |
+| 5 | #30 | estimator on its own thread, beside the front end | Gemini config (`estimator.pipelined`) | worker 16.9 → 14.5 ms; replays 2–12 % faster; pays off most when frames queue up (slower boards) | mean ATE VIO −6 %, SLAM unchanged; datasets 2 / 12 beyond tolerance |
+
+### 0. The first profile (PR #27)
+
+office2, replayed (`deterministic`) and live:
+
+| | laptop | gpubox |
+|---|---|---|
+| replay, wall time / bag time | ≈ 1.9 (mean 63 ms / frame) | ≈ 0.8 (mean 26 ms / frame) |
+| live, frames processed | 1430 / 2063 (31 % dropped) | 1978 / 2063 (4 % dropped) |
+| live, worker mean / p95 per frame | 44.5 / 81 ms | 18.1 / 39 ms |
+| front end per frame (mean) | 22.6 ms (detection 11.1) | 9.6 ms (detection 5.8) |
+| smoother per keyframe (mean) | 37.8 ms | 16.9 ms |
+| map publish (every 2 s), p95 | 270 ms | 14 ms |
+| loop closer per keyframe (mean) | 156 ms (ORB description 40, voxels 64) | 58 ms (description 14, voxels 20) |
+
+What it showed:
+
+* Keyframes came every ~0.14 s (7 per second), so the smoother and the loop closer ran 7 times a
+  second.
+* The front end alone used 2/3 of the laptop's frame budget.
+* `publishMap` ran on the worker thread and waited for `voxel_mutex_`. The loop-closure thread holds
+  that lock while it integrates or rebuilds voxels. Those waits are the 270 ms spikes that made the
+  laptop drop frames.
+
+### 1–2. Map thread, fewer keyframes (PR #28)
+
+| | frames dropped | worker mean / p95 | end-point error (map) | loops |
+|---|---|---|---|---|
+| before | 30.7 % | 44.5 / 81 ms | 0.32 m | 2 |
+| map topics on their own thread | 9.1 % | 32.1 / 75 ms | 0.30 m | 2 |
+| + `keyframe_interval_s: 0.2` (Gemini config) | 2.5 % | 23.4 / 47 ms | 0.11 m | 2 |
+| (0.25 instead: loop closure missed the loop) | 2.6 % | 23.0 / 42 ms | 0.42 m | 0 |
+
+On the 122 s office loop (replay), 0.2 gives 0.126 m end-point error, against 0.137 m with 0.1.
+The regression suite does not support 0.2 as a global default:
+
+* Mean ATE barely moves: VIO 0.090 → 0.091 m, SLAM final 0.030 → 0.033 m.
+* Median time per frame halves (15 → 8 ms).
+* But 5 of 12 sequences exceed the tolerances: the fast EuRoC MH_04 and MH_05, and TUM-VI room5,
+  which gains 3 wrong loops.
+
+So only the Gemini configuration uses it.
+
+### 3–4. Feature detection (PR #29)
+
+| | detection | front end | worker |
+|---|---|---|---|
+| `cv::goodFeaturesToTrack` | 10.7 ms | 21.0 ms | 25.1 ms |
+| response in cache-sized strips (`kestrel::detectCorners`) | 8.2 ms | 18.2 ms | 22.2 ms |
+| + `frontend.detect_half_resolution` (Gemini config) | 2.6 ms | 13.0 ms | 17.5 ms |
+
+**Strips.** At 848×480, `cv::cornerMinEigenVal` (most of `goodFeaturesToTrack`) keeps ~5 MB of
+float images. That is more than the laptop's L3 cache: 11 ms, against 5.3 ms at 832×480. Strips of
+64 rows give the same response to float rounding. On the benchmarks, 34 of 36 runs were
+byte-identical and all metrics unchanged.
+
+**Half resolution.** The response is computed on pyramid level 1 and the corners are refined at
+full resolution.
+
+* Mean ATE: VIO 0.090 → 0.087 m, SLAM final 0.030 → 0.030 m. Loops and wrong loops unchanged.
+* VIO ATE exceeds the tolerance on 3 of 12 sequences and improves by 20–30 % on others. That is
+  the usual run-to-run spread of single-sequence odometry.
+* On the office recordings (replay), the loop-corrected end-point error goes 0.126 → 0.098 m
+  (office_loop) and 0.114 → 0.094 m (office2).
+
+The dataset configurations keep full resolution.
+
+### 5. The estimator beside the front end (PR #30)
+
+After #4 the laptop keeps up live with office2: the 2.5 % "dropped" frames all arrive before the
+SLAM system is built, at start-up. The remaining per-frame work is serial: front end (~12 ms),
+then the estimator (~5 ms on ordinary frames, ~40 ms on keyframes). `estimator.pipelined` runs the
+estimator of frame *n* on its own thread while the front end tracks frame *n+1*:
+
+```
+sequential   [track n][estimate n][track n+1][estimate n+1] ...
+pipelined    [track n][track n+1 ][track n+2 ] ...
+                      [estimate n][estimate n+1] ...
+```
+
+`VisualInertialOdometry` splits `addStereo()` into `track()`, `start()` and `collect()`.
+`addStereo()` is the three in a row, unchanged. `run_vio` and the node use the steps:
+
+1. `track(n)`
+2. `collect()` the result of *n−1*
+3. `start(n)`
+
+**The price: feedback one frame late.** The estimator tells the front end three things. Each now
+arrives one frame later:
+
+* the gyro bias, used for gyro-aided tracking;
+* the outlier tracks to drop;
+* the dynamic heat grid, which blocks new features in hot cells.
+
+Outlier tracks are also removed from the already-tracked frame *n+1* before its estimator starts.
+After an estimator reset, frame *n+1* is tracked again from scratch. The delay is always exactly
+one frame, whatever the thread timing, so a pipelined run is deterministic too. The replay check
+runs in CI with both settings, and `test_odometry` checks it on synthetic images.
+
+**Accuracy** (regression suite, 3 starts, vs. the sequential code):
+
+| mean over 12 sequences | sequential | pipelined |
+|---|---|---|
+| ATE VIO | 0.0901 m | 0.0844 m |
+| ATE SLAM online | 0.0454 m | 0.0483 m |
+| ATE SLAM final | 0.0301 m | 0.0302 m |
+| loops / wrong loops | 971 / 4 | 975 / 3 |
+
+VIO ATE improves on 8 sequences, by up to 31 % (EuRoC MH_02, V1_02). It worsens beyond the
+tolerance on the two fast EuRoC sequences: MH_04 0.101 → 0.117 m, MH_05 0.116 → 0.136 m. MH_05's
+final SLAM ATE still improves. By the rule above the option stays off in the dataset
+configurations.
+
+**Speed.** The overlap saves at most the shorter of the two stages on each frame:
+
+| laptop | sequential | pipelined |
+|---|---|---|
+| `run_vio` EuRoC MH_01, wall time (182 s of data) | 408 s | 387 s |
+| office2 replay through the node, wall time (69 s bag) | 94 s | 83 s |
+| office_loop replay, wall time (122 s bag) | 168 s | 165 s |
+| office2 live, worker busy per frame | 16.9 ms | 14.5 ms |
+| office2 live, frames processed | 2011 / 2063 | 2011 / 2063 |
+
+The 52 frames missing live all arrive before the SLAM system is built, at start-up.
+
+On the camera, office_loop (replay) keeps its 8 loops and ends 0.084 m from the start (0.098 m
+sequential). office2's only two loop closures come in the recording's last second, and they are
+hit or miss. The sequential replay found them (0.094 m) and the pipelined replay did not
+(0.232 m); live it was the other way round.
+
+Offline and in replays, loop closure runs inline on keyframes (~300 ms on the laptop, mostly ORB
+description and voxel integration). The estimator thread idles meanwhile, which caps the gain at
+about 5 %. Live, loop closure has its own thread. There the node collects a result as soon as no
+new frame is waiting, so with no backlog nothing waits one frame. The overlap starts when frames
+queue up.
+
+**When it pays off.** A queue simulation with the laptop's measured office2 stage times (frames
+every 33.3 ms, queue of 10, stage times scaled to mimic slower CPUs):
+
+| CPU speed vs. laptop | sequential: dropped, latency p50 | pipelined: dropped, latency p50 |
+|---|---|---|
+| 1× (laptop) | 0, 13 ms | 0, 13 ms |
+| ½ | 79, 266 ms | 0, 28 ms |
+| 1/2.5 | 386, — | 0, 57 ms |
+| ⅓ | 629, — | 212, — |
+
+On the laptop it only adds headroom today (busy 14.5 instead of 16.9 ms of every 33 ms). A
+machine 2–2.5× slower, such as a Jetson-class board, keeps up only with it. The Gemini
+configuration turns it on; the dataset configurations keep it off (their baselines and the rule
+above).
+
+## What did not help
+
+* **Isolated benchmarks overstate in-node gains.** The strip detector was 2× faster in a
+  stand-alone benchmark but only 1.3× inside the node, where the tracker, the smoother and the loop
+  closer compete for the same 4 MB of L3. Measure in the node.
+* **Strip height** (24, 64 or 128 rows) made no measurable difference.
+* **Fewer keyframes everywhere.** 0.2 s is fine for a hand-held or ground-robot camera but not for
+  fast EuRoC flights. 0.25 s lost the office2 loop.
+* **Pipelining offline.** It gains only 5 % while loop closure runs inline (see #5).
+
+## Open levers
+
+* **Loop closure off the critical path in replays.** Replays and `run_vio` run loop closure
+  inline, so results do not depend on thread timing. A deterministic asynchronous loop closer
+  would let replays approach live speed: its corrections would be applied a fixed number of
+  keyframes later, as the pipelined estimator does with its feedback.
+* **Compiler flags.** Kestrel builds with CMake's Release flags (`-O3`, generic x86-64). OpenCV
+  already picks AVX2 code paths at run time. GTSAM comes from ROS apt, built for generic x86-64.
+  To test: `-march=x86-64-v3` / `native` and LTO for Kestrel, and GTSAM built from source with
+  the same flags. Pitfall: with AVX, Eigen aligns some fixed-size types (`Matrix4d`, `Matrix6d`)
+  to 32 bytes instead of 16. Code compiled that way must not exchange those types with the apt
+  GTSAM (built for SSE2). Either keep `-DEIGEN_MAX_STATIC_ALIGN_BYTES=16` or rebuild GTSAM with
+  the same flags.
+* **GPU** (gpubox, Jetson): stereo disparity (VPI / CUDA SGBM), ORB on CUDA, nvblox for the voxel
+  map. These are the loop closer's biggest stages.
+* **A rare non-determinism under load.** In one of 36 regression runs on gpubox (8 runs in
+  parallel), the sequential code produced a trajectory that differed from two reruns of the same
+  code and from `main`. Those three agreed byte for byte. Suspect: GTSAM's threaded (TBB)
+  elimination. Not yet tracked down; single replays have always been identical.

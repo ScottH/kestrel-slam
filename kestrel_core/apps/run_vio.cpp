@@ -397,6 +397,10 @@ int main(int argc, char** argv) {
     (void)T_est_gt;
     // Let loop closure finish, then write the final optimized keyframe trajectory.
     slam.finish();
+    // Throughput: with a pipelined estimator, frames overlap, so their compute times (frame_ms)
+    // add up to more than this.
+    const double wall_s =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - wall_start).count();
     if (!save_map.empty())
       slam.saveMap(save_map, std::filesystem::path(argv[1]).filename().string());
     int loops = 0;
@@ -457,6 +461,8 @@ int main(int argc, char** argv) {
         << ",\n  \"resets\": " << resets << ",\n  \"outliers\": " << outliers
         << ",\n  \"loops\": " << loops
         << ",\n  \"loop_closure_async\": " << (async_loops ? "true" : "false")
+        << ",\n  \"pipelined\": " << (slam.pipelined() ? "true" : "false")
+        << ",\n  \"wall_s\": " << wall_s
         << ",\n  \"frame_ms_median\": " << percentile(frame_ms, 0.5)
         << ",\n  \"frame_ms_p95\": " << percentile(frame_ms, 0.95)
         << ",\n  \"frame_ms_p99\": " << percentile(frame_ms, 0.99)

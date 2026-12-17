@@ -594,13 +594,26 @@ class KestrelNode : public rclcpp::Node {
       publishStatus(t, nullptr, 0.0, frame, queued, true);
       return;
     }
+    const auto t_busy = SteadyClock::now();
+    struct Busy {  // adds the worker's time on this frame however the function returns
+      double& sum;
+      SteadyClock::time_point t0;
+      ~Busy() { sum += std::chrono::duration<double, std::milli>(SteadyClock::now() - t0).count(); }
+    } busy{worker_busy_ms_, t_busy};
     // Sequential: track, estimate, result. Pipelined (estimator.pipelined): this frame is
     // tracked while the previous one's estimator finishes; then that result, then this start.
+    // A failure of the previous frame must not keep this one from being started.
     if (!slam_->track(t, frame.left, frame.right, mask)) return;
-    if (slam_->started()) handleResult(slam_->collect());
+    if (slam_->started()) {
+      try {
+        collectResult();
+      } catch (const std::exception& e) {
+        RCLCPP_ERROR(get_logger(), "frame: %s", e.what());
+      }
+    }
     pending_.push_back(Pending{frame, queued});
     slam_->start();
-    if (!slam_->pipelined()) handleResult(slam_->collect());
+    if (!slam_->pipelined()) collectResult();
   }
 
   /// The frame passed to the SlamSystem whose result is still to come (oldest first).
@@ -612,17 +625,26 @@ class KestrelNode : public rclcpp::Node {
   /// Pipelined: the started frame's result, if any (before commands, at the end, and live when
   /// no frame is waiting, so that results are not held back for the next frame).
   void collectPending() {
-    if (slam_ && slam_->started()) handleResult(slam_->collect());
+    if (!slam_ || !slam_->started()) return;
+    const auto t0 = SteadyClock::now();
+    collectResult();
+    worker_busy_ms_ += std::chrono::duration<double, std::milli>(SteadyClock::now() - t0).count();
   }
 
-  void handleResult(const std::optional<kestrel::SlamSystem::Output>& out) {
+  /// Takes the started frame's result and publishes it. The frame leaves pending_ first, so a
+  /// failed estimator (collect() rethrows) does not shift later results onto the wrong frames.
+  void collectResult() {
+    if (pending_.empty()) throw std::logic_error("a started frame is missing from pending_");
+    const Pending pending = std::move(pending_.front());
+    pending_.pop_front();
+    handleResult(pending, slam_->collect());
+  }
+
+  void handleResult(const Pending& pending, const std::optional<kestrel::SlamSystem::Output>& out) {
     const auto t0 = SteadyClock::now();
     const auto since = [](SteadyClock::time_point from) {
       return std::chrono::duration<double, std::milli>(SteadyClock::now() - from).count();
     };
-    if (pending_.empty()) return;
-    const Pending pending = std::move(pending_.front());
-    pending_.pop_front();
     if (!out) return;
     const Frame& frame = pending.frame;
     const int queued = pending.queued;
@@ -654,6 +676,7 @@ class KestrelNode : public rclcpp::Node {
     const auto& odo = out->odometry;
     timing.keyframe = odo.is_keyframe;
     timing.solve = odo.solve_ms;
+    timing.estimator = out->estimate_ms;
     const auto t_publish = SteadyClock::now();
     if (odo.initialized) {
       trajectory_.emplace_back(t, odo.state.pose());
@@ -934,6 +957,10 @@ class KestrelNode : public rclcpp::Node {
       s.input_publishers = max_input_publishers_;
     }
     s.frame_ms = ms;
+    if (out) {
+      s.frontend_ms = out->track_ms;
+      s.estimator_ms = out->estimate_ms;
+    }
     // From the frame's arrival at this node to its result (queueing + processing). Wall clock, so
     // it is meaningful in replays with simulated time too; driver/transport delay not included.
     s.latency_ms =
@@ -975,13 +1002,14 @@ class KestrelNode : public rclcpp::Node {
   std::string writeTimings(const fs::path& dir) const {
     const auto& rows = frame_timings_;
     std::ofstream f(dir / "frame_timing.csv");
-    f << "t,keyframe,queued,preprocess,track,detect,stereo,frontend,solve,slam,publish,total\n";
+    f << "t,keyframe,queued,preprocess,track,detect,stereo,frontend,solve,estimator,slam,publish,"
+         "total\n";
     f << std::fixed << std::setprecision(3);
     for (const auto& r : rows) {
       f << std::setprecision(9) << r.t << std::setprecision(3) << ',' << r.keyframe << ','
         << r.queued << ',' << r.preprocess << ',' << r.track << ',' << r.detect << ',' << r.stereo
-        << ',' << r.frontend << ',' << r.solve << ',' << r.slam << ',' << r.publish << ','
-        << r.total << '\n';
+        << ',' << r.frontend << ',' << r.solve << ',' << r.estimator << ',' << r.slam << ','
+        << r.publish << ',' << r.total << '\n';
     }
     const auto column = [&rows](auto field, bool keyframes_only) {
       std::vector<double> v;
@@ -993,7 +1021,7 @@ class KestrelNode : public rclcpp::Node {
     using FT = kestrel_ros::FrameTiming;
     // The SLAM time not spent in the front end or the smoother: keyframe bookkeeping and, in
     // replays (synchronous loop closure), the whole loop closer.
-    const auto rest = [](const FT& r) { return r.slam - r.frontend - r.solve; };
+    const auto rest = [](const FT& r) { return r.slam - r.frontend - r.estimator; };
     std::vector<std::pair<std::string, std::vector<double>>> frame = {
         {"total", column([](const FT& r) { return r.total; }, false)},
         {"frontend", column([](const FT& r) { return r.frontend; }, false)},
@@ -1001,6 +1029,7 @@ class KestrelNode : public rclcpp::Node {
         {"track", column([](const FT& r) { return r.track; }, false)},
         {"detect", column([](const FT& r) { return r.detect; }, false)},
         {"stereo", column([](const FT& r) { return r.stereo; }, false)},
+        {"estimator", column([](const FT& r) { return r.estimator; }, false)},
         {"publish", column([](const FT& r) { return r.publish; }, false)},
         {"keyframe_solve", column([](const FT& r) { return r.solve; }, true)},
         {"keyframe_rest", column(rest, true)},
@@ -1030,8 +1059,13 @@ class KestrelNode : public rclcpp::Node {
         {"voxels", kcol([](const KT& r) { return r.voxels; })},
         {"rebuild", kcol([](const KT& r) { return r.rebuild; })},
         {"map_points", kcol([](const KT& r) { return r.map_points; })}};
+    // The worker thread's real load: its busy time (tracking, waiting for the estimator, loop
+    // closure in replays, publishing) per processed frame. With estimator.pipelined it is less
+    // than the stage times added up; live, it must stay under the frame period.
+    const double busy_per_frame = rows.empty() ? 0.0 : worker_busy_ms_ / rows.size();
     return "{\n    \"frames\": " + std::to_string(rows.size()) +
            ", \"keyframes\": " + std::to_string(kfs.size()) +
+           ", \"worker_busy_per_frame\": " + std::to_string(busy_per_frame) +
            ",\n    \"frame\": " + kestrel_ros::spreadJson(frame, "    ") +
            ",\n    \"loop_closer_keyframe\": " + kestrel_ros::spreadJson(loop, "    ") +
            ",\n    \"map_thread\": " +
@@ -1317,7 +1351,8 @@ class KestrelNode : public rclcpp::Node {
   gtsam::Pose3 T_base_body_;
   std::vector<std::pair<double, gtsam::Pose3>> trajectory_, trajectory_map_;
   std::vector<double> frame_ms_;
-  std::deque<Pending> pending_;                          ///< worker thread only
+  std::deque<Pending> pending_;  ///< worker thread only
+  double worker_busy_ms_ = 0.0;  ///< worker thread only: time spent on frames
   std::vector<kestrel_ros::FrameTiming> frame_timings_;  ///< worker thread only
   double last_map_publish_ = -1e18;
   int keyframes_ = 0;

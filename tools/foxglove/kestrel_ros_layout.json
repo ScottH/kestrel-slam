@@ -152,10 +152,18 @@
       }
     },
     "Plot!timing": {
-      "title": "Timing [ms] (frame, solve, latency)",
+      "title": "Timing [ms] (frame, front end, estimator, solve, latency)",
       "paths": [
         {
           "value": "/kestrel/status.frame_ms",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.frontend_ms",
+          "enabled": true
+        },
+        {
+          "value": "/kestrel/status.estimator_ms",
           "enabled": true
         },
         {

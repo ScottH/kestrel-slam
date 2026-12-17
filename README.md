@@ -46,7 +46,8 @@ docker compose run --rm slam foxglove:=true                    # camera + SLAM, 
 docker compose run --rm slam --bag /data/bags/<name> foxglove:=true   # replay a recording
 ```
 
-Topics, TF, services and Nav2 notes: [docs/ros.md](docs/ros.md).
+Topics, TF, services and Nav2 notes: [docs/ros.md](docs/ros.md). Where the time goes and every
+speed-up so far: [docs/performance.md](docs/performance.md).
 
 ### Record data with the camera
 

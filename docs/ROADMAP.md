@@ -731,13 +731,20 @@ of guessing.
 - [ ] One-command benchmark: `docker compose run --rm bench` → `docs/benchmarks.md` table
 - [ ] Parameter sweeps (features, window size, noise inflation) with recorded results
 - [ ] Profiling (perf / tracing) on x86 and Jetson Orin
+  - Every step, its effect and its accuracy check: [performance.md](performance.md)
   - [x] Per-stage timing in the ROS node (`frame_timing.csv`, `keyframe_timing.csv`,
         `node_stats.json` → `timing_ms`; `docs/ros.md` §4): office2 on the laptop and gpubox
   - [x] Map publishing off the worker thread (it waited for the voxel lock); Gemini config
         `keyframe_interval_s: 0.2` (laptop live office2: 31 % → 2.5 % frames dropped)
   - [x] Cheaper detection: Shi–Tomasi response in cache-sized strips (same corners) and, in the
         Gemini config, on the half-resolution level (laptop: 10.7 → 2.6 ms / frame)
-  - [ ] Pipeline the smoother with the front end
+  - [x] Pipeline the estimator with the front end (`estimator.pipelined`, Gemini config):
+        feedback one frame late, still deterministic; laptop live worker 16.9 → 14.5 ms / frame
+  - [ ] Compiler flags: `-march=x86-64-v3` / `native`, LTO, GTSAM built with the same flags
+        (Eigen alignment must match the GTSAM binary)
+  - [ ] Deterministic asynchronous loop closure, so replays approach live speed (inline loop
+        closure is ~300 ms per keyframe on the laptop)
+  - [ ] Track down the rare run-to-run difference under parallel load (1 of 36 sweep runs)
 - [ ] Regression guard in CI: see "Regression testing" (quick CI regression test)
 - [ ] Metrics beyond ATE in `regression_report.py` (📖 HB §18.8, p. 545–547; §II.3, p. 191–192;
       `tools/metrics.py`, results in `docs/benchmarks.md`):

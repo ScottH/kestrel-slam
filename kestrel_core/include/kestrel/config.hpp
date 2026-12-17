@@ -88,7 +88,7 @@ struct FrontendConfig {
   bool use_clahe = true;              ///< contrast-limited histogram equalization (helps IR images)
   bool gyro_aided_prediction = true;  ///< predict feature motion from gyro rotation
   /// Find new corners on the half-resolution pyramid level, then refine them at full resolution
-  /// (cornerSubPix). ~4× less work for the corner response (docs/ros.md §4).
+  /// (cornerSubPix). ~4× less work for the corner response (docs/performance.md).
   bool detect_half_resolution = false;
 };
 

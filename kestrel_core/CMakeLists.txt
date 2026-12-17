@@ -141,6 +141,7 @@ if(KESTREL_BUILD_TESTS)
     test_keyframe_map
     test_lifelong
     test_loop_closure
+    test_odometry
     test_persistence
     test_stereo_rig
     test_vio_estimator

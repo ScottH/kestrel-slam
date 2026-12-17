@@ -442,6 +442,14 @@ aliasing: repetitive corridors/aisles).
       frames come from sessions, which merge on relocalization.
 - [x] `SlamSystem::saveMap / loadMap`, `run_vio --save-map / --load-map`
 - [x] `save_map` / `load_map` / `reset` ROS services (M9; save → load → relocalize tested live)
+- [ ] **Localization-only mode** (`mapping.localization_only` / node parameter): the loaded map
+      is frozen. No new keyframes join the map or pose graph; no voxel integration, persistence
+      updates or map-point changes; no ORB description beyond what relocalization and map-relative
+      loop closures need. The pose comes from VIO + matches against the stored keyframes only.
+      Cheaper than mapping (loop closer ~150 ms / keyframe on the laptop today), and the map
+      cannot be corrupted by a bad session. Measure relocalization rate, pose error vs. the
+      mapping mode, and CPU on office loops / EuRoC pairs; `save_map` refuses (nothing changes).
+      Foxglove: show the frozen map and the matched keyframes.
 - [ ] Keyframe culling / map size management (maps are ~50–90 MB per sequence today, M7)
 - [ ] Relocalization agreement tolerance grows with the odometry between the two matches
       (now fixed 0.3 m / 3°), or relocalization uses the PCM clique from M5 (📖 HB p. 83, fn. 9)
@@ -740,8 +748,9 @@ of guessing.
         Gemini config, on the half-resolution level (laptop: 10.7 → 2.6 ms / frame)
   - [x] Pipeline the estimator with the front end (`estimator.pipelined`, Gemini config):
         feedback one frame late, still deterministic; laptop live worker 16.9 → 14.5 ms / frame
-  - [ ] Compiler flags: `-march=x86-64-v3` / `native`, LTO, GTSAM built with the same flags
-        (Eigen alignment must match the GTSAM binary)
+  - [x] Compiler flags (`tools/compiler_variants.sh`): `-O2` / `-O3` / LTO equal; GTSAM + Kestrel
+        at `x86-64-v3` smoother −10 %, run −1 % → not adopted; Kestrel alone with `-march` vs. apt
+        GTSAM crashes. Revisit for Jetson (performance.md §6)
   - [ ] Deterministic asynchronous loop closure, so replays approach live speed (inline loop
         closure is ~300 ms per keyframe on the laptop)
   - [ ] Track down the rare run-to-run difference under parallel load (1 of 36 sweep runs)

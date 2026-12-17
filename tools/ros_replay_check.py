@@ -320,6 +320,11 @@ def main() -> int:
                     'robot. Results are then not compared (thread timing varies); topics, TF '
                     'and latency are checked and reported')
     a = ap.parse_args()
+    # Own ROS graph (as `slam --bag`): another replay or a live driver on the same domain would mix
+    # its messages into this one. Set before the monitor's rclpy.init() and the launch start.
+    if os.environ.get('KESTREL_REPLAY_DOMAIN', 'private') != 'shared':
+        os.environ['ROS_DOMAIN_ID'] = str(50 + os.getpid() % 50)
+        os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
 
     dataset = DATA / 'datasets' / a.dataset
     config = REPO / a.config
@@ -414,6 +419,10 @@ def main() -> int:
         for what, (got, sent) in received.items():
             if a.mode == 'deterministic' and got is not None and sent and got < sent:
                 failures.append(f'the node received {got} of {sent} {what} messages')
+        # Mixed input (a second publisher): the node drops repeated / older stamps and says so.
+        if stats.get('stale_frames', 0) or stats.get('max_input_publishers', 1) > 1:
+            failures.append(f"mixed input: {stats.get('stale_frames')} stale frames, up to "
+                            f"{stats.get('max_input_publishers')} publishers on an input topic")
     nav2 = nav2_load(ros / 'grid.yaml', failures) if (ros / 'grid.yaml').exists() else 'no grid'
     calibration_error = None
     if a.calibration == 'camera_info' and (ros / 'node_stats.json').exists():

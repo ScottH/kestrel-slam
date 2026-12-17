@@ -15,6 +15,7 @@
 #include <map>
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include <opencv2/core.hpp>
+#include <optional>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
@@ -91,5 +92,26 @@ kestrel::CameraConfig cameraFromInfo(const sensor_msgs::msg::CameraInfo& left,
                                      const gtsam::Pose3& T_imu_left,
                                      const gtsam::Pose3& T_imu_right,
                                      const kestrel::CameraConfig& base);
+
+/// Accepts only strictly increasing stamps and counts the rest. A camera never goes back in
+/// time, so a repeated or older stamp means a second publisher on the topic: another bag replay
+/// or the live driver on the same ROS domain. Such messages would make the odometry process
+/// frames twice and out of order.
+class MonotonicStamps {
+ public:
+  bool accept(int64_t ns) {
+    if (last_ && ns <= *last_) {
+      ++rejected_;
+      return false;
+    }
+    last_ = ns;
+    return true;
+  }
+  long rejected() const { return rejected_; }
+
+ private:
+  std::optional<int64_t> last_;
+  long rejected_ = 0;
+};
 
 }  // namespace kestrel_ros

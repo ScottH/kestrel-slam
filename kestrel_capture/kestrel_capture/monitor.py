@@ -115,6 +115,7 @@ class CaptureMonitor(Node):
         self.imu_hz = float(p('imu_rate_hz', 200.0).value)
         self.record_depth = bool(p('record_depth', True).value)
         self.laser_mode = p('laser_mode', 'off').value
+        self.exposure = p('exposure', '').value   # e.g. 'auto (brightness 120, ...)'
         self.still_seconds = float(p('static_start_s', 3.0).value)
         self.report_period = float(p('report_period_s', 2.0).value)
         self.summary_path = p('summary_path', '').value
@@ -249,7 +250,8 @@ class CaptureMonitor(Node):
         if not math.isnan(q['saturated_pct']) and q['saturated_pct'] > 10:
             w.append(f'{q["saturated_pct"]:.0f}% of IR pixels saturated — sunlight or laser glare?')
         if not math.isnan(q['mean']) and q['mean'] < 25:
-            w.append('IR image very dark — increase exposure or add light')
+            w.append('IR image very dark — raise ir_brightness (auto-exposure target), point away '
+                     'from lamps/windows, or add light')
         return w
 
     # ------------------------------------------------------------------ reporting
@@ -282,6 +284,7 @@ class CaptureMonitor(Node):
         summary = {
             **self.session_info,
             'laser_mode': self.laser_mode,
+            'ir_exposure': self.exposure,
             'recorded_at': time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(self.start_wall)),
             'wall_duration_s': round(time.time() - self.start_wall, 1),
             'static_start_complete': self.static_done,

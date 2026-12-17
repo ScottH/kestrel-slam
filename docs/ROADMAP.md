@@ -134,8 +134,16 @@ chapters (M11).
 - [ ] Build and smoke-test the `runtime` image target
 - [ ] Build the arm64 image (Jetson) and run the tests on a Jetson
 - [ ] Bump GitHub Actions to Node 24 versions (deprecation warning in CI)
-- [ ] Capture tool: verify on the real camera, including `laser_mode:=interleave` and that
-      per-frame `metadata` topics identify laser-on frames
+- [x] Capture tool on the real camera (Gemini 335Lg, laser off): IR pair 30 Hz with 0 unmatched
+      pairs, IMU ~200 Hz, depth; IR exposure options (`ir_brightness`, `ir_ae_max_exposure`,
+      `ir_exposure`, `ir_gain`) verified to reach the camera (office: target 100 lifts the mean
+      level 45 → 73, corners ×2)
+- [ ] Capture tool: `laser_mode:=interleave` and that per-frame `metadata` topics identify
+      laser-on frames
+- [x] Replays isolated: `slam --bag` and `ros_replay_check.py` on a private ROS domain; the node
+      drops stale (repeated / older) frames and IMU samples and warns on a second publisher
+      (found on the first Gemini bag: a second publisher, most likely a concurrent replay, mixed
+      in 345 extra frames; reproduced with two players)
 
 ---
 

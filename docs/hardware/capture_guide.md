@@ -41,8 +41,8 @@ While recording, the monitor prints a status block every 2 s:
   stereo   pairs 360  unmatched 0   image mean 92  sat 0.3%  corners 412
 ```
 
-If the status says **CHECK**, read the ⚠ lines. Typical causes are a USB 2 port, too little light,
-sunlight saturating the IR, or a blank wall filling the view.
+If the status says **CHECK**, read the ⚠ lines. Typical causes are a USB 2 port, too little light
+(see *Dark IR images* below), sunlight saturating the IR, or a blank wall filling the view.
 
 ### Watching live (optional)
 
@@ -60,6 +60,24 @@ the browser without any X11 setup.
 | `imu_rate` | `200hz` | Use `500hz` or `1khz` for the IMU calibration recording. |
 | `record_depth` | `true` | Used for the dense map and change detection, never for tracking. |
 | `notes` | – | Write down what changed, the lighting, and anything unusual. |
+| `ir_brightness` | camera default | Auto-exposure **target** brightness, 0–255. The first knob for dark images (below). |
+| `ir_ae_max_exposure` | camera default | Longest exposure auto exposure may pick (1–199000). Lower it if fast motion blurs. |
+| `ir_exposure`, `ir_gain` | auto | Manual exposure (1–199000) and gain (16–248). Setting `ir_exposure` turns auto exposure off. |
+| `ir_auto_exposure` | `auto` | `auto` = on unless `ir_exposure` is set; `true` / `false` force it. |
+
+The ranges are what our Gemini 335Lg reported (December 2026); the driver logs the valid range if
+a value is outside it. The chosen setting is stored in the summary (`ir_exposure:`).
+The live SLAM launch (`docker compose run --rm slam ...`) takes the same exposure arguments.
+
+### Dark IR images
+
+Auto exposure aims at an average brightness, and bright spots in view (ceiling lamps, windows)
+pull it down, so a normal office can come out dark (the ⚠ "IR image very dark" warning). Raise the
+target: on a 335Lg in office light, `ir_brightness:=100` lifted the mean image level from 45 to
+73 with no saturation and twice the trackable corners; `150` saturated 16 % of the pixels, which
+loses texture again. Check the status block's `image mean` (aim for ~60–100) and `sat` (keep it
+below a few percent). Prefer this to a manual exposure: auto exposure still follows the light,
+and long exposures blur when you move.
 
 ## 4. What to record — the shopping list
 

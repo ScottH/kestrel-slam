@@ -16,6 +16,10 @@ Typical use (from the repository root, on the host)::
     docker compose run --rm capture session:=office scenario:=after_change notes:="moved 2 shelves"
     docker compose run --rm capture --help          # list all arguments
 
+Dark IR images in normal indoor light: raise the auto-exposure target, e.g.
+``ir_brightness:=<value>`` (the driver logs the valid range if a value is outside it), or point
+the camera away from lamps and windows, which pull auto exposure down. See exposure.py.
+
 Output: ``./data/bags/<session>_<scenario>_<YYYYmmdd_HHMMSS>/`` plus ``….capture.yaml``.
 
 About the IR laser projector
@@ -50,6 +54,9 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+from kestrel_capture.exposure import (EXPOSURE_ARGUMENTS, driver_exposure_arguments,
+                                      exposure_summary)
+
 ARGUMENTS = [
     ('session', 'capture', 'Name of the recording session (e.g. the place: "office", "warehouse").'),
     ('scenario', 'general',
@@ -68,7 +75,7 @@ ARGUMENTS = [
     ('serial_number', '', 'Pick a specific camera when several are connected.'),
     ('duration', '0', 'Stop automatically after this many seconds (0 = until Ctrl-C).'),
     ('static_start_s', '3', 'How long the monitor asks you to hold still at the start.'),
-]
+] + EXPOSURE_ARGUMENTS   # ir_brightness, ir_ae_max_exposure, ir_exposure, ... (exposure.py)
 
 
 def _driver_arguments(ctx) -> dict:
@@ -87,7 +94,8 @@ def _driver_arguments(ctx) -> dict:
         'left_ir_width': width, 'left_ir_height': height, 'left_ir_fps': fps,
         'right_ir_width': width, 'right_ir_height': height, 'right_ir_fps': fps,
         'left_ir_format': get('ir_format'), 'right_ir_format': get('ir_format'),
-        'enable_ir_auto_exposure': 'true',
+        # IR exposure (exposure.py): auto by default; ir_brightness raises the auto target.
+        **driver_exposure_arguments(get),
         # Depth (used by the dense map, never by tracking).
         'enable_depth': 'true' if record_depth else 'false',
         'depth_width': width, 'depth_height': height, 'depth_fps': fps,
@@ -168,6 +176,7 @@ def _setup(ctx):
             'session': get('session'),
             'scenario': get('scenario'),
             'notes': get('notes'),
+            'exposure': exposure_summary(get),
         }],
     )
 

@@ -40,6 +40,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -101,6 +102,9 @@ class KestrelNode : public rclcpp::Node {
     createSubscriptions();
     worker_ = std::thread([this] { workerLoop(); });
     if (covariance_period_s_ > 0) cov_thread_ = std::thread([this] { covarianceLoop(); });
+    // Two publishers on an input topic corrupt a run (see MonotonicStamps): say so loudly.
+    publisher_timer_ =
+        create_wall_timer(std::chrono::seconds(2), [this] { checkInputPublishers(); });
     if (exit_after_idle_s_ > 0) {
       idle_timer_ = create_wall_timer(std::chrono::milliseconds(250), [this] { checkIdle(); });
     }
@@ -332,6 +336,17 @@ class KestrelNode : public rclcpp::Node {
     }
     {
       std::lock_guard<std::mutex> lock(queue_mutex_);
+      last_input_ = SteadyClock::now();
+      if (!frame_stamps_.accept(f.ns)) {
+        // Steady clock: in a mixed replay the simulated clock itself jumps back and forth.
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), steady_clock_, 2000,
+            "stereo frame %.3f is not newer than the previous one: dropped (%ld so "
+            "far). Is a second publisher on the input topics (another replay, the "
+            "live driver) on ROS domain %s?",
+            static_cast<double>(f.ns) * 1e-9, frame_stamps_.rejected(), rosDomain().c_str());
+        return;
+      }
       frames_.push_back(std::move(f));
       ++frames_received_;
       // Live: never fall further behind than max_queue_frames; drop the OLDEST frames (the
@@ -353,7 +368,9 @@ class KestrelNode : public rclcpp::Node {
                             m->linear_acceleration.z);
     {
       std::lock_guard<std::mutex> lock(queue_mutex_);
-      if (!imu_.empty() && s.t <= imu_.back().t) return;  // duplicates / out of order
+      // Duplicates / out of order (a second publisher). Checked against the last ACCEPTED
+      // sample, not the queue, which the worker empties.
+      if (!imu_stamps_.accept(stampNs(m->header.stamp))) return;
       if (imu_frame_.empty()) imu_frame_ = m->header.frame_id;
       imu_.push_back(s);
       ++imu_received_;
@@ -769,6 +786,11 @@ class KestrelNode : public rclcpp::Node {
     s.laser_frame_skipped = laser;
     s.queue_frames = queued;
     s.dropped_frames = dropped_frames_;
+    {
+      std::lock_guard<std::mutex> lock(queue_mutex_);
+      s.stale_frames = static_cast<int32_t>(frame_stamps_.rejected());
+      s.input_publishers = max_input_publishers_;
+    }
     s.frame_ms = ms;
     // From the frame's arrival at this node to its result (queueing + processing). Wall clock, so
     // it is meaningful in replays with simulated time too; driver/transport delay not included.
@@ -824,6 +846,14 @@ class KestrelNode : public rclcpp::Node {
           kestrel::saveMapServerGrid(lc->voxelSnapshot().grid, (dir / "grid").string());
         }
       }
+      long stale_frames = 0, stale_imu = 0;
+      int publishers = 0;
+      {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        stale_frames = frame_stamps_.rejected();
+        stale_imu = imu_stamps_.rejected();
+        publishers = max_input_publishers_;
+      }
       std::vector<double> ms = frame_ms_;
       std::sort(ms.begin(), ms.end());
       auto pct = [&ms](double p) {
@@ -853,6 +883,8 @@ class KestrelNode : public rclcpp::Node {
           << ",\n  \"frames_received\": " << frames_received_
           << ",\n  \"imu_received\": " << imu_received_
           << ",\n  \"dropped_frames\": " << dropped_frames_
+          << ",\n  \"stale_frames\": " << stale_frames << ",\n  \"stale_imu\": " << stale_imu
+          << ",\n  \"max_input_publishers\": " << publishers
           << ",\n  \"laser_frames_skipped\": " << laser_skipped_
           << ",\n  \"frame_ms_median\": " << pct(0.5) << ",\n  \"frame_ms_p95\": " << pct(0.95)
           << ",\n  \"camera\": {\"model\": \"" << cam.model << "\", \"width\": " << cam.width
@@ -874,6 +906,34 @@ class KestrelNode : public rclcpp::Node {
         KLOG_ERROR("saving the map failed: " << e.what());
       }
     }
+  }
+
+  static std::string rosDomain() {
+    const char* d = std::getenv("ROS_DOMAIN_ID");
+    return d && *d ? d : "0";
+  }
+
+  /// Warns when an input topic (or /clock in simulated time) has more than one publisher.
+  void checkInputPublishers() {
+    std::vector<std::string> topics{left_topic_, right_topic_, imu_topic_};
+    if (get_parameter("use_sim_time").as_bool()) topics.push_back("/clock");
+    int most = 0;
+    for (const auto& topic : topics) {
+      const auto infos = get_publishers_info_by_topic(topic);
+      most = std::max(most, static_cast<int>(infos.size()));
+      if (infos.size() <= 1) continue;
+      std::string who;
+      for (const auto& i : infos) {
+        who += (who.empty() ? "" : ", ") + i.node_namespace() +
+               (i.node_namespace() == "/" ? "" : "/") + i.node_name();
+      }
+      RCLCPP_WARN(get_logger(),
+                  "%zu publishers on %s (%s) on ROS domain %s: the input is mixed. Stop the "
+                  "other one, or replay on a private domain (the default for `slam --bag`).",
+                  infos.size(), topic.c_str(), who.c_str(), rosDomain().c_str());
+    }
+    std::lock_guard<std::mutex> lock(queue_mutex_);
+    max_input_publishers_ = std::max(max_input_publishers_, most);
   }
 
   void checkIdle() {
@@ -953,7 +1013,7 @@ class KestrelNode : public rclcpp::Node {
   rclcpp::Service<kestrel_interfaces::srv::SaveMap>::SharedPtr save_srv_;
   rclcpp::Service<kestrel_interfaces::srv::LoadMap>::SharedPtr load_srv_;
   rclcpp::Service<kestrel_interfaces::srv::ResetMap>::SharedPtr reset_srv_;
-  rclcpp::TimerBase::SharedPtr idle_timer_;
+  rclcpp::TimerBase::SharedPtr idle_timer_, publisher_timer_;
 
   // Input queues (guarded by queue_mutex_)
   std::mutex queue_mutex_;
@@ -966,7 +1026,9 @@ class KestrelNode : public rclcpp::Node {
   sensor_msgs::msg::CameraInfo::ConstSharedPtr left_info_, right_info_;
   std::string imu_frame_;
   SteadyClock::time_point last_input_{};
-  int dropped_frames_ = 0;
+  int dropped_frames_ = 0, max_input_publishers_ = 0;
+  MonotonicStamps frame_stamps_, imu_stamps_;    ///< reject repeated / older input stamps
+  rclcpp::Clock steady_clock_{RCL_STEADY_TIME};  ///< for log throttling (sim time may jump)
   long frames_received_ = 0, imu_received_ = 0;
   bool stop_ = false, busy_ = false;
   std::thread worker_;

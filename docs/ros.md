@@ -23,6 +23,7 @@ Everything runs in Docker (`docker compose build` once).
 | ... laser in interleave mode | `docker compose run --rm slam laser_mode:=interleave` |
 | ... camera mounted on a robot | `docker compose run --rm slam mount_x:=0.25 mount_z:=0.9 mount_pitch:=-0.2` (or `publish_mount:=false` if the URDF publishes `base_link → camera_link`) |
 | ... relocalize in a saved map | `docker compose run --rm slam load_map:=/data/maps/warehouse.yml.gz` |
+| ... dark IR images | `docker compose run --rm slam ir_brightness:=100` (same exposure options as the capture tool, [capture guide §3](hardware/capture_guide.md)) |
 | Replay a bag | `docker compose run --rm slam --bag /data/bags/<name> config_file:=<yaml> foxglove:=true` |
 | All arguments | `docker compose run --rm slam --help` (or `--bag x --help`) |
 
@@ -32,6 +33,19 @@ Three launch files sit under `kestrel_ros/launch/`:
 * `bag.launch.py`: plays a bag with `--clock` into a deterministic node, which stops when the bag
   ends;
 * `kestrel.launch.py`: the node alone.
+
+**A replay has its own ROS graph.** `slam --bag` runs on a random private ROS domain (50–99)
+with discovery limited to this machine, and prints it (`[slam] replaying on ROS domain 66 ...`).
+Otherwise anything else publishing the same topics on the same domain, such as a second replay,
+the live camera driver or a ROS machine on the LAN, is mixed into the run: frames arrive twice and
+out of order, `/clock` jumps back, and the result is meaningless (found on the first Gemini
+recording: 833 frames received from 488 stereo pairs). `foxglove:=true` starts the bridge
+inside the replay, so Foxglove still connects. To reach the replay from another shell, choose the
+domain (`KESTREL_REPLAY_DOMAIN=60 docker compose run ...`, then `ROS_DOMAIN_ID=60` there);
+`KESTREL_REPLAY_DOMAIN=shared` keeps `ROS_DOMAIN_ID`. As a second line of defence the node drops
+stereo frames and IMU samples whose stamp is not newer than the last one, warns when an input
+topic (or `/clock`) has more than one publisher, and counts both (`~/status.stale_frames`,
+`input_publishers`; `node_stats.json`: `stale_frames`, `stale_imu`, `max_input_publishers`).
 
 **No camera yet?** `tools/asl_to_bag.py` converts any EuRoC / TUM-VI sequence into a bag that
 looks like the Gemini driver's output: the same topics, `camera_info` and static TF.
@@ -202,6 +216,9 @@ trajectory diverged by micrometres from the 13th frame on. It happened in CI too
 `bag.launch.py` therefore plays with deep reliable histories (`config/replay_qos.yaml`). The node
 reports what it received (`node_stats.json`), and the check fails if anything is missing. With
 the deep histories, three exact replays at load 90–121 were all byte-identical.
+
+**No foreign input.** The check runs on its own ROS domain (as `slam --bag`, §1) and fails on
+mixed input: stale frames or more than one publisher on an input topic.
 
 Latency is measured from the frame's arrival at the node to its result, so it includes queueing.
 In deterministic mode it is higher (p50 64 ms) because loop closure and the voxel map run inline.

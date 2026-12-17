@@ -742,8 +742,21 @@ void LoopCloser::process(KeyframeInput kf) {
 void LoopCloser::updateVoxels(int id, const std::function<cv::Mat()>& disparity) {
   if (!voxels_ || !inGraph()) return;  // in a loaded map: only once relocalized
   const Record& q = records_.at(id);
-  if (q.t - last_voxel_t_ < mapping_.voxel_period_s) return;
+  const double dt = q.t - last_voxel_t_;
+  if (dt < mapping_.voxel_period_s) return;
+  // By motion: a scan from (nearly) the same viewpoint adds little but costs a full integration.
+  const bool by_motion = mapping_.voxel_min_distance_m > 0 || mapping_.voxel_min_angle_deg > 0;
+  if (by_motion && last_voxel_pose_ && dt < mapping_.voxel_max_interval_s - 1e-6) {
+    const gtsam::Pose3 delta = last_voxel_pose_->between(q.T_odom_body);
+    const bool moved =
+        (mapping_.voxel_min_distance_m > 0 &&
+         delta.translation().norm() >= mapping_.voxel_min_distance_m) ||
+        (mapping_.voxel_min_angle_deg > 0 &&
+         delta.rotation().axisAngle().second >= mapping_.voxel_min_angle_deg * M_PI / 180.0);
+    if (!moved) return;
+  }
   last_voxel_t_ = q.t;
+  last_voxel_pose_ = q.T_odom_body;
   gtsam::Pose3 T_map_body;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);

@@ -228,9 +228,9 @@ class LoopCloser {
     double t;
     gtsam::Pose3 T_odom_body;
     KeyframeFeatures features;
-    PointStates states;    ///< persistence of each point (M7)
-    bool stale = false;    ///< most points gone: not used for place recognition
-    bool changed = false;  ///< its view of the map had many misses (keep it in the map)
+    PointStates states;     ///< persistence of each point (M7)
+    bool stale = false;     ///< most points gone: not used for place recognition
+    bool changed = false;   ///< its view of the map had many misses (keep it in the map)
     int odometry_span = 1;  ///< KeyframeInput::odometry_span
   };
 
@@ -264,7 +264,8 @@ class LoopCloser {
   int rebuilds_ = 0;
   double last_rebuild_s_ = 0.0;
   std::chrono::steady_clock::time_point rebuild_started_;
-  std::vector<double> integration_ms_;  ///< guarded by voxel_mutex_
+  std::vector<double> integration_ms_;           ///< guarded by voxel_mutex_
+  std::optional<gtsam::Pose3> last_voxel_pose_;  ///< odom pose of the last integrated scan
   double last_voxel_t_ = -1e18, last_rebuild_check_t_ = -1e18, last_points_t_ = -1e18;
   std::vector<MapPoint> map_points_;  ///< guarded by state_mutex_
   std::unique_ptr<PlaceRecognizer> recognizer_;

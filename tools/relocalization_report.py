@@ -46,7 +46,9 @@ MAX_DIFF = 0.01
 
 def run(seq, out_dir, extra):
     out_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [rr.RUN_VIO, str(rr.DATA / 'datasets' / seq['dataset']), str(rr.REPO / seq['config']),
+    # rr.config_for: the sequence's config, or a copy with the --set overrides (rr.OVERRIDES)
+    cmd = [rr.RUN_VIO, str(rr.DATA / 'datasets' / seq['dataset']),
+           str(rr.config_for(seq, out_dir)),
            str(out_dir), *seq.get('options', []), *extra]
     with open(out_dir / 'run.log', 'w') as log:
         return subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode

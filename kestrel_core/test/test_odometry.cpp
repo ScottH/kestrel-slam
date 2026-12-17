@@ -150,7 +150,7 @@ struct SlamKeyframe {
 /// SlamSystem over the world; one entry per estimator keyframe.
 std::vector<SlamKeyframe> runSlam(const Config& config, const sim::SimWorld& world,
                                   const StereoRig& rig, const cv::Mat& texture, double wall_m,
-                                  int* skipped) {
+                                  int* skipped, std::size_t* voxel_scans = nullptr) {
   SlamSystem slam(config);
   const gtsam::Pose3 T_body_left(config.camera.T_imu_left);
   const gtsam::Pose3 T_world_A = world.truth(0.0).pose() * T_body_left;
@@ -168,6 +168,7 @@ std::vector<SlamKeyframe> runSlam(const Config& config, const sim::SimWorld& wor
   }
   slam.finish();
   *skipped = slam.skippedKeyframes();
+  if (voxel_scans) *voxel_scans = slam.loopCloser()->voxelSnapshot().integration_history_ms.size();
   return out;
 }
 
@@ -214,6 +215,24 @@ TEST_F(OdometryTest, MapKeyframesByMotion) {
   }
   // ... and none is skipped that should not be: no gap longer than the interval.
   for (std::size_t i = 1; i < kept.size(); ++i) EXPECT_LE(kept[i].t - kept[i - 1].t, 2.0 + 0.3);
+}
+
+TEST_F(OdometryTest, VoxelIntegrationByMotion) {
+  Config config = config_;
+  config.loop_closure.synchronous = true;
+  config.mapping.voxel_period_s = 0.2;  // ~every keyframe: the motion limit makes the difference
+  int skipped = 0;
+  std::size_t every = 0, by_motion = 0;
+  runSlam(config, *world_, *rig_, texture_, opt_.wall_distance_m, &skipped, &every);
+  config.mapping.voxel_min_distance_m = 0.25;
+  config.mapping.voxel_min_angle_deg = 30.0;
+  config.mapping.voxel_max_interval_s = 2.0;
+  runSlam(config, *world_, *rig_, texture_, opt_.wall_distance_m, &skipped, &by_motion);
+  std::printf("voxel scans: every %.1f s %zu, by motion %zu\n", config.mapping.voxel_period_s,
+              every, by_motion);
+  // ~0.9 m of motion in 3 s (plus a still second): a handful of scans instead of ~15.
+  EXPECT_GE(by_motion, 3u);
+  EXPECT_LT(by_motion * 2, every);
 }
 
 }  // namespace

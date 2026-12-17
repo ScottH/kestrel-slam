@@ -334,6 +334,9 @@ void visit(V& v, MappingConfig& c) {
   v.field("change_neighborhood_m", c.change_neighborhood_m);
   v.field("voxel_depth_step", c.voxel_depth_step);
   v.field("voxel_period_s", c.voxel_period_s);
+  v.field("voxel_min_distance_m", c.voxel_min_distance_m);
+  v.field("voxel_min_angle_deg", c.voxel_min_angle_deg);
+  v.field("voxel_max_interval_s", c.voxel_max_interval_s);
   v.field("grid_floor_z", c.grid_floor_z);
   v.field("voxel_rebuild_translation_m", c.voxel_rebuild_translation_m);
   v.field("voxel_rebuild_rotation_deg", c.voxel_rebuild_rotation_deg);
@@ -461,6 +464,9 @@ std::vector<std::string> Config::validate() const {
   require(
       loop_closure.map_keyframe_min_distance_m >= 0 && loop_closure.map_keyframe_min_angle_deg >= 0,
       "loop_closure.map_keyframe_min_distance_m / _angle_deg must be >= 0");
+  require(mapping.voxel_min_distance_m >= 0 && mapping.voxel_min_angle_deg >= 0 &&
+              mapping.voxel_max_interval_s > 0,
+          "mapping.voxel_min_distance_m / _angle_deg must be >= 0, voxel_max_interval_s > 0");
   require(loop_closure.map_keyframe_max_interval_s > 0,
           "loop_closure.map_keyframe_max_interval_s must be > 0");
   require(loop_closure.odometry_sigma_rot > 0 && loop_closure.odometry_sigma_trans > 0 &&

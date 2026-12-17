@@ -107,7 +107,13 @@ def main() -> int:
     parser.add_argument('--jobs', type=int, default=1, help='runs at a time')
     parser.add_argument('--skip-run', type=pathlib.Path,
                         help='re-score an existing report folder instead of running')
+    parser.add_argument('--set', action='append', default=[], metavar='SECTION.KEY=VALUE',
+                        help='override a config value for every run (YAML value), e.g. '
+                             '--set mapping.voxel_min_distance_m=0.25; repeatable')
     args = parser.parse_args()
+    for item in args.set:
+        key, _, value = item.partition('=')
+        rr.OVERRIDES[key] = yaml.safe_load(value)
     registry = yaml.safe_load((rr.REPO / 'tools' / 'benchmarks.yaml').read_text())
     by_name = {s['name']: s for s in registry['sequences']}
     cfg = registry['voxels']

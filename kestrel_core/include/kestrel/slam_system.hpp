@@ -78,6 +78,7 @@ class SlamSystem {
   const VisualInertialOdometry& odometry() const { return odometry_; }
   /// Null when loop closure is disabled in the configuration.
   const LoopCloser* loopCloser() const { return loop_closer_.get(); }
+  LoopCloser* loopCloser() { return loop_closer_.get(); }
   /// Estimator keyframes that the map keyframe selection kept out of the map so far.
   int skippedKeyframes() const { return skipped_keyframes_; }
 

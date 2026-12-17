@@ -42,6 +42,7 @@ Laptop, office2 live unless noted. "Worker" is a frame's whole turn on the worke
 | 3 | #29 | Shi–Tomasi response in cache-sized strips | all | detection 10.7 → 8.2 ms | the same to float rounding |
 | 4 | #29 | detection on half resolution | Gemini config | detection 8.2 → 2.6 ms, worker → 17.5 ms; no frame dropped after start-up | office loops better; datasets 3 / 12 beyond tolerance, mean better |
 | 5 | #30 | estimator on its own thread, beside the front end | Gemini config (`estimator.pipelined`) | worker 16.9 → 14.5 ms; replays 2–12 % faster; pays off most when frames queue up (slower boards) | mean ATE VIO −6 %, SLAM unchanged; datasets 2 / 12 beyond tolerance |
+| 6 | #31 | compiler flags: `-O2`, LTO, `-march=x86-64-v3` / `native`, GTSAM from source | not adopted | gtsam + Kestrel at `x86-64-v3`: smoother −10 %, wall time −1 % (gpubox); the rest: none | unchanged; Kestrel alone with `-march` crashes |
 
 ### 0. The first profile (PR #27)
 
@@ -193,6 +194,37 @@ machine 2–2.5× slower, such as a Jetson-class board, keeps up only with it. T
 configuration turns it on; the dataset configurations keep it off (their baselines and the rule
 above).
 
+### 6. Compiler flags (PR #31)
+
+Kestrel builds with CMake's Release flags (`-O3`, generic x86-64). OpenCV already picks AVX2 code
+at run time. GTSAM comes from ROS apt, built for generic x86-64. `tools/compiler_variants.sh`
+builds `run_vio` variants into `/data/variants`. Each was timed alone on gpubox (EuRoC MH_01, two
+runs each, interleaved) and run through the regression suite (3 starts):
+
+| variant | wall time | smoother median / p95 | accuracy (mean VIO / SLAM final, 3 starts) |
+|---|---|---|---|
+| stock (apt GTSAM, Kestrel `-O3`) | 205 s | 16.5 / 22.0 ms | 0.0901 / 0.0301 m |
+| Kestrel `-O3` rebuilt (control) | 205 s | 16.4 / 21.8 ms | byte-identical to stock |
+| Kestrel `-O2` | 205 s | 16.4 / 21.8 ms | 0.0901 / 0.0301 m |
+| Kestrel LTO | 204 s | 16.4 / 21.9 ms | 0.0901 / 0.0301 m |
+| Kestrel `-march=x86-64-v3` or `native`, apt GTSAM | — | — | crashes (below) |
+| GTSAM 4.2 from source, default flags | 205 s | 16.6 / 22.2 ms | 0.0901 / 0.0300 m |
+| GTSAM + Kestrel, both `-march=x86-64-v3` | 203 s | 14.9 / 19.2 ms | 0.0901 / 0.0300 m |
+
+Every variant was deterministic and none moved a sequence beyond the tolerances.
+
+* **Optimization level and LTO change nothing.** The time is spent in OpenCV and GTSAM, not in
+  Kestrel's own code.
+* **AVX2 only helps where the math is**, in GTSAM: the smoother is 10 % faster, but that is ~1 %
+  of a run. Building GTSAM in the image would cost build time and upkeep for under 1 ms per
+  frame, so it is not adopted. Worth revisiting on the Jetson (aarch64), where GTSAM may need a
+  source build anyway.
+* **Never build Kestrel alone with `-march` against the apt GTSAM.** It crashed with heap
+  corruption in `gtsam::NoiseModelFactor::linearize`, during the first smoother update. That held
+  even with Eigen's alignment capped at 16 bytes (`EIGEN_MAX_ALIGN_BYTES=16`), which was supposed
+  to keep the two sides' memory layout compatible. Eigen code compiled for different instruction
+  sets must not share objects across a library boundary. Either both or neither.
+
 ## What did not help
 
 * **Isolated benchmarks overstate in-node gains.** The strip detector was 2× faster in a
@@ -202,6 +234,7 @@ above).
 * **Fewer keyframes everywhere.** 0.2 s is fine for a hand-held or ground-robot camera but not for
   fast EuRoC flights. 0.25 s lost the office2 loop.
 * **Pipelining offline.** It gains only 5 % while loop closure runs inline (see #5).
+* **Compiler flags** (see #6): `-O2`, `-O3` and LTO are equal, and AVX2 gains ~1 % end to end.
 
 ## Open levers
 
@@ -209,13 +242,9 @@ above).
   inline, so results do not depend on thread timing. A deterministic asynchronous loop closer
   would let replays approach live speed: its corrections would be applied a fixed number of
   keyframes later, as the pipelined estimator does with its feedback.
-* **Compiler flags.** Kestrel builds with CMake's Release flags (`-O3`, generic x86-64). OpenCV
-  already picks AVX2 code paths at run time. GTSAM comes from ROS apt, built for generic x86-64.
-  To test: `-march=x86-64-v3` / `native` and LTO for Kestrel, and GTSAM built from source with
-  the same flags. Pitfall: with AVX, Eigen aligns some fixed-size types (`Matrix4d`, `Matrix6d`)
-  to 32 bytes instead of 16. Code compiled that way must not exchange those types with the apt
-  GTSAM (built for SSE2). Either keep `-DEIGEN_MAX_STATIC_ALIGN_BYTES=16` or rebuild GTSAM with
-  the same flags.
+* **Localization-only mode** (ROADMAP M6). In a saved map, the loop closer's per-keyframe work
+  (description, voxels, persistence, ~150 ms on the laptop) is spent extending the map. With the
+  map frozen, only relocalization and map-relative matches remain.
 * **GPU** (gpubox, Jetson): stereo disparity (VPI / CUDA SGBM), ORB on CUDA, nvblox for the voxel
   map. These are the loop closer's biggest stages.
 * **A rare non-determinism under load.** In one of 36 regression runs on gpubox (8 runs in

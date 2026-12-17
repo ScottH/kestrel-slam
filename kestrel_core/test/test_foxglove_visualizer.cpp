@@ -8,10 +8,12 @@
 #include <unistd.h>
 
 #include <filesystem>
+#include <limits>
 #include <opencv2/core.hpp>
 
 #include "kestrel/config.hpp"
 #include "kestrel/viz/foxglove_visualizer.hpp"
+#include "kestrel/viz/map_view.hpp"
 
 namespace kestrel {
 namespace {
@@ -84,6 +86,63 @@ TEST(FoxgloveVisualizer, WritesMcapAndServesWebSocket) {
   ASSERT_TRUE(fs::exists(path));
   EXPECT_GT(fs::file_size(path), 20000u) << "MCAP suspiciously small";
   fs::remove(path);
+}
+
+TEST(MapView, ShowsSessionsLoopsPointsAndVoxels) {
+  Config config;
+  const StereoRig rig(config.camera);
+  // Two sessions of three keyframes, odometry edges along each and one loop edge joining them.
+  KeyframeMap map;
+  map.sessions = {{0, "first walk", 100.0, 3}, {1, "second walk", 500.0, 3}};
+  for (int s = 0; s < 2; ++s) {
+    for (int i = 0; i < 3; ++i) {
+      MapKeyframe k;
+      k.id = s * 1000000 + i;
+      k.session = s;
+      k.t = (s == 0 ? 100.0 : 500.0) + i;
+      k.T_map_body = gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(i, s * 0.5, 0));
+      k.keypoints = {{10, 10}, {20, 20}, {30, 30}};
+      k.points = {{0, 0, 2}, {0.5f, 0, 3}, {0, 0, std::numeric_limits<float>::quiet_NaN()}};
+      map.keyframes.push_back(k);
+      if (i > 0) map.edges.push_back({k.id - 1, k.id, gtsam::Pose3(), gtsam::Vector6::Ones()});
+    }
+  }
+  map.keyframes[1].stale = true;  // stale keyframes keep their pose but show no points
+  MapEdge loop{2, 1000000, gtsam::Pose3(), gtsam::Vector6::Ones()};
+  loop.loop = true;
+  map.edges.push_back(loop);
+
+  const fs::path dir =
+      fs::temp_directory_path() / ("kestrel_mapview_" + std::to_string(::getpid()));
+  fs::create_directories(dir);
+  const fs::path voxel_file = dir / "map.yml.gz.voxels.ot";
+  {
+    VoxelMap voxels(config.mapping);
+    voxels.save(voxel_file.string());
+  }
+  const SavedMapView view(map, rig, config.mapping, voxel_file.string());
+  const auto& s = view.summary();
+  EXPECT_EQ(s.sessions, 2);
+  EXPECT_EQ(s.keyframes, 6);
+  EXPECT_EQ(s.odometry_edges, 4);
+  EXPECT_EQ(s.loop_edges, 1);
+  EXPECT_EQ(s.points, 5 * 2);  // 5 keyframes that are not stale, 2 points with depth each
+  EXPECT_EQ(s.voxels, 0);      // an empty voxel map, but one was loaded
+  EXPECT_DOUBLE_EQ(s.t, 502.0);
+  EXPECT_EQ(SavedMapView(map, rig, config.mapping, (dir / "missing.ot").string()).summary().voxels,
+            -1);
+
+  const fs::path mcap = dir / "map.mcap";
+  {
+    FoxgloveOptions options;
+    options.mcap_path = mcap.string();
+    FoxgloveVisualizer viz(options, rig);
+    view.log(viz);
+    view.log(viz);  // again, as for a late WebSocket client
+  }
+  ASSERT_TRUE(fs::exists(mcap));
+  EXPECT_GT(fs::file_size(mcap), 1000u);
+  fs::remove_all(dir);
 }
 
 TEST(FoxgloveVisualizer, ReportsUnusableMcapPath) {

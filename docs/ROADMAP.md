@@ -442,6 +442,9 @@ aliasing: repetitive corridors/aisles).
       frames come from sessions, which merge on relocalization.
 - [x] `SlamSystem::saveMap / loadMap`, `run_vio --save-map / --load-map`
 - [x] `save_map` / `load_map` / `reset` ROS services (M9; save → load → relocalize tested live)
+- [x] `kestrel_map_view`: a saved map in Foxglove without camera, bag or ROS (MCAP or WebSocket):
+      voxels, grid, one coloured path per session, loop edges, map points by persistence
+      (`tools/foxglove/kestrel_map_layout.json`, docs/visualization.md)
 - [ ] **Localization-only mode** (`mapping.localization_only` / node parameter): the loaded map
       is frozen. No new keyframes join the map or pose graph; no voxel integration, persistence
       updates or map-point changes; no ORB description beyond what relocalization and map-relative

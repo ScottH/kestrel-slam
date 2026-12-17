@@ -5,6 +5,7 @@
 #include "kestrel/viz/foxglove_visualizer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <foxglove/channel.hpp>
@@ -189,6 +190,8 @@ struct FoxgloveVisualizer::Impl {
         must(fm::PointCloudChannel::create("/map/points", context), "channel map points"));
     grid.emplace(must(fm::GridChannel::create("/map/grid", context), "channel grid"));
     changes.emplace(must(fm::SceneUpdateChannel::create("/map/changes", context), "channel"));
+    sessions.emplace(
+        must(fm::SceneUpdateChannel::create("/map/sessions", context), "channel sessions"));
     const foxglove::Schema mschema{"kestrel.MapStats", "jsonschema",
                                    reinterpret_cast<const std::byte*>(kMapStatsSchema),
                                    std::strlen(kMapStatsSchema)};
@@ -226,6 +229,7 @@ struct FoxgloveVisualizer::Impl {
   std::optional<fm::PointCloudChannel> voxels, map_points;
   std::optional<fm::GridChannel> grid;
   std::optional<fm::SceneUpdateChannel> changes;
+  std::optional<fm::SceneUpdateChannel> sessions;
   std::optional<foxglove::RawChannel> map_stats;
   uint64_t change_counter = 0;
   std::optional<foxglove::RawChannel> stats;
@@ -605,6 +609,66 @@ void FoxgloveVisualizer::logLoopClosure(
   fm::SceneUpdate update;
   update.entities.push_back(std::move(entity));
   I.loops->log(update, ns);
+}
+
+void FoxgloveVisualizer::logMapSessions(
+    double t, const std::vector<MapSessionPath>& sessions,
+    const std::vector<std::pair<gtsam::Point3, gtsam::Point3>>& loop_edges) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  // Distinct, colour-blind-friendly session colours (Okabe–Ito, without magenta-like ones).
+  static const std::array<std::array<double, 3>, 6> kPalette = {{{0.00, 0.45, 0.70},
+                                                                 {0.90, 0.60, 0.00},
+                                                                 {0.00, 0.62, 0.45},
+                                                                 {0.94, 0.89, 0.26},
+                                                                 {0.34, 0.71, 0.91},
+                                                                 {0.84, 0.37, 0.00}}};
+  fm::SceneUpdate update;
+  for (std::size_t s = 0; s < sessions.size(); ++s) {
+    const auto& [r, g, b] = kPalette[s % kPalette.size()];
+    const auto c = colour(r, g, b);
+    fm::SceneEntity entity;
+    entity.timestamp = stamp(t);
+    entity.frame_id = "map";
+    entity.id = "session_" + std::to_string(s);
+    fm::LinePrimitive path;
+    path.type = fm::LinePrimitive::LineType::LINE_STRIP;
+    path.thickness = 2.5;
+    path.scale_invariant = true;
+    path.color = c;
+    for (const auto& p : sessions[s].keyframes) {
+      path.points.push_back(pt(p.translation()));
+      entity.spheres.push_back(sphere(p.translation(), 0.03, c));
+    }
+    entity.lines.push_back(std::move(path));
+    if (!sessions[s].keyframes.empty()) {  // name at the session's first keyframe
+      fm::TextPrimitive label;
+      label.pose = toPose(gtsam::Pose3(
+          gtsam::Rot3(), sessions[s].keyframes.front().translation() + gtsam::Point3(0, 0, 0.3)));
+      label.billboard = true;
+      label.font_size = 14;
+      label.scale_invariant = true;
+      label.color = c;
+      label.text = sessions[s].name;
+      entity.texts.push_back(std::move(label));
+    }
+    update.entities.push_back(std::move(entity));
+  }
+  fm::SceneEntity loops;
+  loops.timestamp = stamp(t);
+  loops.frame_id = "map";
+  loops.id = "loops";
+  fm::LinePrimitive lines;
+  lines.type = fm::LinePrimitive::LineType::LINE_LIST;
+  lines.thickness = 3.0;
+  lines.scale_invariant = true;
+  lines.color = colour(1.0, 0.0, 1.0);
+  for (const auto& [a, b] : loop_edges) {
+    lines.points.push_back(pt(a));
+    lines.points.push_back(pt(b));
+  }
+  loops.lines.push_back(std::move(lines));
+  update.entities.push_back(std::move(loops));
+  impl_->sessions->log(update, toNs(t));
 }
 
 void FoxgloveVisualizer::logMessage(double t, LogLevel level, const std::string& message) {

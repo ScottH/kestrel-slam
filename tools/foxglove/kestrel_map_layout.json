@@ -1,0 +1,187 @@
+{
+  "configById": {
+    "3D!mapview": {
+      "cameraState": {
+        "distance": 40,
+        "perspective": true,
+        "phi": 45,
+        "thetaOffset": 30,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.1,
+        "far": 5000
+      },
+      "followMode": "follow-none",
+      "followTf": "map",
+      "scene": {},
+      "transforms": {},
+      "topics": {
+        "/map/voxels": {
+          "visible": true,
+          "pointSize": 6,
+          "pointShape": "square",
+          "colorMode": "rgba-fields",
+          "decayTime": 0
+        },
+        "/map/grid": {
+          "visible": true,
+          "colorMode": "gradient",
+          "colorField": "occupancy",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#e8f4ffcc",
+            "#202020ff"
+          ],
+          "frameLocked": true
+        },
+        "/map/sessions": {
+          "visible": true
+        },
+        "/map/points": {
+          "visible": false,
+          "pointSize": 3,
+          "colorMode": "gradient",
+          "colorField": "persistence",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#ff3030ff",
+            "#30e060ff"
+          ]
+        }
+      },
+      "layers": {
+        "grid": {
+          "visible": false,
+          "layerId": "foxglove.Grid",
+          "frameId": "map",
+          "size": 50,
+          "divisions": 50
+        }
+      }
+    },
+    "3D!persistence": {
+      "cameraState": {
+        "distance": 40,
+        "perspective": false,
+        "phi": 0,
+        "thetaOffset": 0,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.1,
+        "far": 5000
+      },
+      "followMode": "follow-none",
+      "followTf": "map",
+      "scene": {},
+      "transforms": {},
+      "topics": {
+        "/map/voxels": {
+          "visible": false,
+          "pointSize": 6,
+          "pointShape": "square",
+          "colorMode": "rgba-fields",
+          "decayTime": 0
+        },
+        "/map/grid": {
+          "visible": true,
+          "colorMode": "gradient",
+          "colorField": "occupancy",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#e8f4ffcc",
+            "#202020ff"
+          ],
+          "frameLocked": true
+        },
+        "/map/sessions": {
+          "visible": true
+        },
+        "/map/points": {
+          "visible": true,
+          "pointSize": 3,
+          "colorMode": "gradient",
+          "colorField": "persistence",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#ff3030ff",
+            "#30e060ff"
+          ]
+        }
+      },
+      "layers": {
+        "grid": {
+          "visible": false,
+          "layerId": "foxglove.Grid",
+          "frameId": "map",
+          "size": 50,
+          "divisions": 50
+        }
+      }
+    },
+    "RawMessages!stats": {
+      "diffEnabled": false,
+      "diffMethod": "custom",
+      "diffTopicPath": "",
+      "showFullMessageForDiff": false,
+      "topicPath": "/map/stats",
+      "expansion": "all"
+    },
+    "RosOut!log": {
+      "topicToRender": "/log"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "splitPercentage": 62,
+    "first": "3D!mapview",
+    "second": {
+      "direction": "column",
+      "splitPercentage": 60,
+      "first": "3D!persistence",
+      "second": {
+        "direction": "row",
+        "first": "RawMessages!stats",
+        "second": "RosOut!log"
+      }
+    }
+  }
+}

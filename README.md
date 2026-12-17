@@ -37,7 +37,9 @@ docker compose run --rm shell     # interactive shell with all tools
 ### Watch it run (Foxglove)
 
 `run_vio … --foxglove` streams the SLAM internals live (open `ws://<machine>:8765` in Foxglove),
-`--mcap run.mcap` records them. See [docs/visualization.md](docs/visualization.md).
+`--mcap run.mcap` records them. `kestrel_map_view map.yml.gz` turns a saved map into an MCAP
+file (sessions, loop closures, voxels, grid) to open in Foxglove without running anything. See
+[docs/visualization.md](docs/visualization.md).
 
 ### Run it in ROS 2
 

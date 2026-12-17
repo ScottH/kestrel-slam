@@ -18,6 +18,7 @@ find_package(tf2_ros REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(kestrel_core REQUIRED)
 find_package(kestrel_interfaces REQUIRED)
+find_package(rosbag2_interfaces REQUIRED)
 # Laser-frame filtering reads the Orbbec driver's per-frame metadata. Optional: without the
 # driver's messages the node builds and runs, and ignores the `laser_metadata` parameter.
 find_package(orbbec_camera_msgs QUIET)
@@ -45,6 +46,7 @@ target_link_libraries(kestrel_node_component
   message_filters::message_filters
   tf2_ros::tf2_ros
   ${kestrel_interfaces_TARGETS}
+  ${rosbag2_interfaces_TARGETS}
 )
 if(orbbec_camera_msgs_FOUND AND nlohmann_json_FOUND)
   target_link_libraries(kestrel_node_component ${orbbec_camera_msgs_TARGETS}

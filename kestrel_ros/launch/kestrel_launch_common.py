@@ -35,6 +35,8 @@ NODE_ARGUMENTS = [
     ('odom_source', 'imu', "Publish /odom + TF odom → base_link at the IMU rate ('imu') or the "
      "frame rate ('frame').", str),
     ('reliable_input', 'true', 'Subscribe reliably (bags); false for best-effort drivers.', bool),
+    ('transient_local_input', 'false', 'Replays: subscribe transient_local, so messages the player '
+     'sent before matching this node still arrive (needs config/replay_qos.yaml).', bool),
     ('deterministic', 'false', 'Replay mode: loop closure inline, never drop frames (identical to '
      'run_vio).', bool),
     ('max_queue_frames', '10', 'Live: drop the oldest frames beyond this backlog.', int),
@@ -48,6 +50,10 @@ NODE_ARGUMENTS = [
     ('save_map_on_exit', 'false', 'Save the map to map_save_path on shutdown.', bool),
     ('output_dir', '', "Write run_vio's result files here on shutdown (estimate.tum, ...).", str),
     ('exit_after_idle_s', '0.0', 'Shut down after this long without input (0 = never).', float),
+    ('start_player_service', '', 'Replays: resume this paused bag player once it and every input '
+     'topic are discovered (bag.launch.py sets it).', str),
+    ('start_timeout_s', '30.0', 'Replays: give up (with an error) if the player is not '
+     'discovered, or no input arrives, within this long.', float),
 ]
 
 

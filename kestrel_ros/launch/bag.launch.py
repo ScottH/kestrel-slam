@@ -31,14 +31,19 @@ REPLAY_DEFAULTS = {
     'deterministic': 'true',
     'odom_source': 'frame',     # replays may run slower than real time
     'exit_after_idle_s': '3.0',  # the node stops (and writes its results) when the bag ends
+    # The player starts paused; the node resumes it once it sees it publishing every input.
+    # With a fixed start delay instead, 3 of 21 replays received nothing and waited forever.
+    'start_player_service': '/rosbag2_player/resume',
+    # ... and messages it sends before it has matched this node are kept for it (replay_qos.yaml).
+    'transient_local_input': 'true',
 }
 
 
 def generate_launch_description() -> LaunchDescription:
     args = [DeclareLaunchArgument('bag', description='Bag folder to play.'),
             DeclareLaunchArgument('rate', default_value='1.0', description='Playback rate.'),
-            DeclareLaunchArgument('start_delay_s', default_value='3.0',
-                                  description='Wait for the node before playing.')]
+            DeclareLaunchArgument('start_delay_s', default_value='0.0',
+                                  description='Start the (paused) player this much later.')]
     args += [a for a in common.common_arguments() if a.name != 'use_sim_time']
     args.append(DeclareLaunchArgument('use_sim_time', default_value='true'))
     for a in common.node_arguments():
@@ -49,6 +54,7 @@ def generate_launch_description() -> LaunchDescription:
     node = common.kestrel_node()
     play = ExecuteProcess(
         cmd=['ros2', 'bag', 'play', LaunchConfiguration('bag'), '--clock', '100',
+             '--start-paused',  # resumed by the node (start_player_service)
              '--rate', LaunchConfiguration('rate'), '--disable-keyboard-controls',
              # Never drop: the node subscribes reliably with deep queues.
              '--read-ahead-queue-size', '2000',

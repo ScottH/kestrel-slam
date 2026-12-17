@@ -31,7 +31,12 @@ Three launch files sit under `kestrel_ros/launch/`:
 * `gemini_335lg.launch.py`: starts the Orbbec driver (the capture tool's settings), the camera
   mount TF and Kestrel;
 * `bag.launch.py`: plays a bag with `--clock` into a deterministic node, which stops when the bag
-  ends;
+  ends. The player starts **paused**; the node resumes it (`start_player_service`) once it sees
+  it publishing every input topic, so no data is sent before the two have discovered each other
+  (the player keeps what it sent for a subscriber that matches a moment late: transient_local).
+  If that never happens, or no input arrives after playback starts, the node logs why and exits
+  after `start_timeout_s` (30 s) instead of waiting forever (with a fixed 3 s start delay, 3 of 21
+  replays of the first Gemini recording received nothing and hung);
 * `kestrel.launch.py`: the node alone.
 
 **A replay has its own ROS graph.** `slam --bag` runs on a random private ROS domain (50–99)
@@ -145,6 +150,9 @@ All parameters are listed with `--help`. The important ones:
 | `reliable_input` | `true` (`false` live) | reliable subscriptions for bags; best-effort accepts any driver QoS |
 | `load_map`, `map_save_path`, `save_map_on_exit` | | multi-session maps (M6) |
 | `output_dir` | | on shutdown, write the same files as `run_vio` (trajectories, loops, grid) |
+| `start_player_service` | `/rosbag2_player/resume` in the bag launch, else empty | resume this paused bag player once it and every input topic are discovered |
+| `transient_local_input` | `true` in the bag launch, else `false` | replays: subscribe transient_local, so messages the player sent just before it matched the node still arrive (`config/replay_qos.yaml`) |
+| `start_timeout_s` | 30 | replays: exit with an error if the player is not discovered, or no input arrives, within this long |
 
 ## 4. How the node is built (and why)
 

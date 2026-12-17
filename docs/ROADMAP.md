@@ -144,6 +144,9 @@ chapters (M11).
       drops stale (repeated / older) frames and IMU samples and warns on a second publisher
       (found on the first Gemini bag: a second publisher, most likely a concurrent replay, mixed
       in 345 extra frames; reproduced with two players)
+- [x] Replays start only when connected: the player starts paused and the node resumes it once
+      it sees every input topic; no input within `start_timeout_s` is an error, not a hang
+      (3 of 21 replays had hung with the fixed 3 s start delay)
 
 ---
 

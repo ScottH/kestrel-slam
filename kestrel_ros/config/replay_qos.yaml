@@ -6,33 +6,39 @@
 # then differs from run_vio for reasons that are not the algorithm's (found: 8 of 7989 IMU samples
 # lost at load 90 on a 20-thread machine, and a flaky CI replay check). Deep histories make the
 # player hold every message until the node has it.
+#
+# Durability is transient_local so that a subscriber matched a moment after playback starts still
+# receives what was already sent (up to `depth`). The node resumes the paused player as soon as it
+# sees the player's publishers, but the player may match the node's readers slightly later: with
+# volatile durability the CI replay check lost the first 200 IMU samples that way. The node
+# subscribes transient_local in replays (transient_local_input, set by bag.launch.py).
 /camera/gyro_accel/sample:
   history: keep_last
   depth: 4000
   reliability: reliable
-  durability: volatile
+  durability: transient_local
 /camera/left_ir/image_raw:
   history: keep_last
   depth: 200
   reliability: reliable
-  durability: volatile
+  durability: transient_local
 /camera/right_ir/image_raw:
   history: keep_last
   depth: 200
   reliability: reliable
-  durability: volatile
+  durability: transient_local
 /camera/left_ir/camera_info:
   history: keep_last
   depth: 200
   reliability: reliable
-  durability: volatile
+  durability: transient_local
 /camera/right_ir/camera_info:
   history: keep_last
   depth: 200
   reliability: reliable
-  durability: volatile
+  durability: transient_local
 /camera/left_ir/metadata:
   history: keep_last
   depth: 200
   reliability: reliable
-  durability: volatile
+  durability: transient_local

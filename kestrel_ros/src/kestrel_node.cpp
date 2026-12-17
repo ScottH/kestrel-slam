@@ -77,6 +77,7 @@
 #include "kestrel_interfaces/srv/save_map.hpp"
 #include "kestrel_ros/conversions.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "rosbag2_interfaces/srv/resume.hpp"
 
 #ifdef KESTREL_WITH_ORBBEC
 #include <nlohmann/json.hpp>
@@ -102,6 +103,16 @@ class KestrelNode : public rclcpp::Node {
     createSubscriptions();
     worker_ = std::thread([this] { workerLoop(); });
     if (covariance_period_s_ > 0) cov_thread_ = std::thread([this] { covarianceLoop(); });
+    // Replays: the player starts paused and is resumed only once this node sees it publishing
+    // every input (checkStart). Neither side sends data into an undiscovered graph, and a
+    // replay that gets no input fails with a message instead of waiting forever.
+    if (!start_player_service_.empty()) {
+      resume_client_ = create_client<rosbag2_interfaces::srv::Resume>(start_player_service_);
+    }
+    created_at_ = SteadyClock::now();
+    if (resume_client_ || exit_after_idle_s_ > 0) {
+      start_timer_ = create_wall_timer(std::chrono::milliseconds(250), [this] { checkStart(); });
+    }
     // Two publishers on an input topic corrupt a run (see MonotonicStamps): say so loudly.
     publisher_timer_ =
         create_wall_timer(std::chrono::seconds(2), [this] { checkInputPublishers(); });
@@ -150,6 +161,7 @@ class KestrelNode : public rclcpp::Node {
     base_frame_ = declare_parameter<std::string>("base_frame", "base_link");
     odom_source_ = declare_parameter<std::string>("odom_source", "imu");  // or "frame"
     reliable_ = declare_parameter<bool>("reliable_input", true);
+    transient_local_ = declare_parameter<bool>("transient_local_input", false);
     deterministic_ = declare_parameter<bool>("deterministic", false);
     max_queue_ = static_cast<int>(declare_parameter<int>("max_queue_frames", 10));
     imu_wait_s_ = declare_parameter<double>("imu_wait_s", -1.0);  // < 0: 0.02 replay, 0 live
@@ -159,6 +171,8 @@ class KestrelNode : public rclcpp::Node {
     save_map_on_exit_ = declare_parameter<bool>("save_map_on_exit", false);
     output_dir_ = declare_parameter<std::string>("output_dir", "");
     exit_after_idle_s_ = declare_parameter<double>("exit_after_idle_s", 0.0);
+    start_player_service_ = declare_parameter<std::string>("start_player_service", "");
+    start_timeout_s_ = declare_parameter<double>("start_timeout_s", 30.0);
     covariance_period_s_ = declare_parameter<double>("covariance_period_s", 0.5);
     if (calibration_ != "yaml" && calibration_ != "camera_info") {
       throw std::invalid_argument("calibration must be 'yaml' or 'camera_info'");
@@ -185,10 +199,16 @@ class KestrelNode : public rclcpp::Node {
   // ------------------------------------------------------------------------------------------
   // ROS interfaces
   // ------------------------------------------------------------------------------------------
-  rclcpp::QoS inputQos(std::size_t depth) const {
+  /// `may_be_transient`: false for topics not in config/replay_qos.yaml (a transient_local reader
+  /// would not match their recorded, volatile, publisher).
+  rclcpp::QoS inputQos(std::size_t depth, bool may_be_transient = true) const {
     // Replays and tests: reliable, so no message is lost. A live driver may publish best-effort:
     // set reliable_input:=false (a best-effort subscriber accepts both).
-    return reliable_ ? rclcpp::QoS(depth).reliable() : rclcpp::QoS(depth).best_effort();
+    // Replays add transient_local: the player keeps what it already sent for a late-matched reader
+    // (config/replay_qos.yaml). Not live: a transient_local reader cannot match a volatile driver.
+    if (!reliable_) return rclcpp::QoS(depth).best_effort();
+    return transient_local_ && may_be_transient ? rclcpp::QoS(depth).reliable().transient_local()
+                                                : rclcpp::QoS(depth).reliable();
   }
 
   void createPublishers() {
@@ -216,13 +236,14 @@ class KestrelNode : public rclcpp::Node {
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
         imu_topic_, inputQos(5000), [this](sensor_msgs::msg::Imu::ConstSharedPtr m) { onImu(m); });
     if (!mask_topic_.empty()) {
-      mask_sub_ =
-          create_subscription<Image>(mask_topic_, inputQos(50), [this](Image::ConstSharedPtr m) {
-            cv::Mat mask = toMono8(*m);
-            std::lock_guard<std::mutex> lock(queue_mutex_);
-            masks_[stampNs(m->header.stamp)] = mask;
-            while (masks_.size() > 100) masks_.erase(masks_.begin());
-          });
+      mask_sub_ = create_subscription<Image>(mask_topic_, inputQos(50, false),
+                                             [this](Image::ConstSharedPtr m) {
+                                               cv::Mat mask = toMono8(*m);
+                                               std::lock_guard<std::mutex> lock(queue_mutex_);
+                                               masks_[stampNs(m->header.stamp)] = mask;
+                                               while (masks_.size() > 100)
+                                                 masks_.erase(masks_.begin());
+                                             });
     }
     if (calibration_ == "camera_info") {
       auto info = [this](bool left) {
@@ -936,6 +957,63 @@ class KestrelNode : public rclcpp::Node {
     max_input_publishers_ = std::max(max_input_publishers_, most);
   }
 
+  /// Inputs this node needs before a replay may start.
+  std::vector<std::string> inputTopics() const {
+    std::vector<std::string> topics{left_topic_, right_topic_, imu_topic_};
+    if (calibration_ == "camera_info") {
+      topics.push_back(left_info_topic_);
+      topics.push_back(right_info_topic_);
+    }
+    return topics;
+  }
+
+  /// Start gate (replays): resume the paused player once it is discovered, and fail loudly when
+  /// it never is or when no input arrives after it started.
+  void checkStart() {
+    const auto since = [](SteadyClock::time_point t) {
+      return std::chrono::duration<double>(SteadyClock::now() - t).count();
+    };
+    if (resume_client_ && !playback_requested_) {
+      std::string missing;
+      if (!resume_client_->service_is_ready()) missing = start_player_service_;
+      for (const auto& topic : inputTopics()) {
+        if (count_publishers(topic) == 0) missing += (missing.empty() ? "" : ", ") + topic;
+      }
+      if (missing.empty()) {
+        resume_client_->async_send_request(
+            std::make_shared<rosbag2_interfaces::srv::Resume::Request>());
+        playback_requested_ = true;
+        playback_requested_at_ = SteadyClock::now();
+        RCLCPP_INFO(get_logger(), "player and inputs discovered after %.1f s: starting playback",
+                    since(created_at_));
+      } else if (since(created_at_) > start_timeout_s_) {
+        failStart("the bag player was not discovered within " +
+                  std::to_string(static_cast<int>(start_timeout_s_)) + " s (missing: " + missing +
+                  "); is it on the same ROS domain, and does the bag have these topics");
+      }
+      return;
+    }
+    bool received = false;
+    {
+      std::lock_guard<std::mutex> lock(queue_mutex_);
+      received = last_input_ != SteadyClock::time_point{};
+    }
+    if (received) {
+      start_timer_->cancel();  // running: from here on exit_after_idle_s ends the run
+    } else if (since(playback_requested_ ? playback_requested_at_ : created_at_) >
+               start_timeout_s_) {
+      failStart("no input received within " + std::to_string(static_cast<int>(start_timeout_s_)) +
+                " s" + (playback_requested_ ? " of starting playback" : "") +
+                ": check the topic names and the ROS domain");
+    }
+  }
+
+  void failStart(const std::string& why) {
+    RCLCPP_ERROR(get_logger(), "%s. Giving up, no results written.", why.c_str());
+    start_timer_->cancel();
+    rclcpp::shutdown();
+  }
+
   void checkIdle() {
     std::lock_guard<std::mutex> lock(queue_mutex_);
     if (last_input_ == SteadyClock::time_point{} || !frames_.empty() || busy_) return;
@@ -982,7 +1060,8 @@ class KestrelNode : public rclcpp::Node {
   std::string config_file_, calibration_, left_topic_, right_topic_, left_info_topic_,
       right_info_topic_, imu_topic_, mask_topic_, metadata_topic_, laser_key_, map_frame_,
       odom_frame_, base_frame_, odom_source_, load_map_, default_map_, output_dir_;
-  bool reliable_ = true, deterministic_ = false, save_map_on_exit_ = false;
+  bool reliable_ = true, transient_local_ = false, deterministic_ = false,
+       save_map_on_exit_ = false;
   int max_queue_ = 10;
   double map_period_s_ = 2.0, exit_after_idle_s_ = 0.0, imu_wait_s_ = 0.02;
   kestrel::Config config_;
@@ -1013,7 +1092,12 @@ class KestrelNode : public rclcpp::Node {
   rclcpp::Service<kestrel_interfaces::srv::SaveMap>::SharedPtr save_srv_;
   rclcpp::Service<kestrel_interfaces::srv::LoadMap>::SharedPtr load_srv_;
   rclcpp::Service<kestrel_interfaces::srv::ResetMap>::SharedPtr reset_srv_;
-  rclcpp::TimerBase::SharedPtr idle_timer_, publisher_timer_;
+  rclcpp::TimerBase::SharedPtr idle_timer_, publisher_timer_, start_timer_;
+  rclcpp::Client<rosbag2_interfaces::srv::Resume>::SharedPtr resume_client_;
+  std::string start_player_service_;
+  double start_timeout_s_ = 30.0;
+  bool playback_requested_ = false;
+  SteadyClock::time_point created_at_{}, playback_requested_at_{};
 
   // Input queues (guarded by queue_mutex_)
   std::mutex queue_mutex_;

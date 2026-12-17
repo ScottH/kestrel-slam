@@ -19,6 +19,7 @@
   <depend>tf2_ros</depend>
   <depend>visualization_msgs</depend>
   <depend>kestrel_core</depend>
+  <depend>rosbag2_interfaces</depend>  <!-- resume a paused bag player (replays) -->
   <depend>kestrel_interfaces</depend>
   <!-- Optional, found at build time if installed (Docker image: /opt/orbbec_ws):
        orbbec_camera_msgs for laser-frame filtering from the driver's metadata. -->

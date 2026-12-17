@@ -24,6 +24,7 @@
        orbbec_camera_msgs for laser-frame filtering from the driver's metadata. -->
 
   <exec_depend>ros2launch</exec_depend>
+  <exec_depend>kestrel_capture</exec_depend>  <!-- IR exposure options (gemini_335lg.launch.py) -->
   <exec_depend>rosbag2</exec_depend>
 
   <test_depend>ament_cmake_gtest</test_depend>

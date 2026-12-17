@@ -109,6 +109,8 @@ services:
       - /run/udev:/run/udev:ro
     environment:
       ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
+      # `--bag` replays: private (default, random domain 50-99, this machine only) | <id> | shared
+      KESTREL_REPLAY_DOMAIN: ${KESTREL_REPLAY_DOMAIN:-private}
       KESTREL_GRANT_USB: "2bc5"      # Orbbec USB vendor id
       KESTREL_RUN_AS: kestrel
     entrypoint: ["/usr/local/bin/kestrel-entrypoint", "/ws/src/kestrel_slam/docker/scripts/slam.sh"]

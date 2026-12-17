@@ -19,6 +19,9 @@ float64 solve_ms          # estimator solve (keyframes)
 float64 latency_ms        # from the frame's arrival at the node to this message (queue + processing)
 int32 queue_frames        # frames waiting to be processed
 int32 dropped_frames      # frames dropped so far because processing fell behind (live mode)
+int32 stale_frames        # frames dropped because their stamp was not newer than the last one:
+                          # a second publisher on the input topics (another replay, the driver)
+int32 input_publishers    # most publishers seen on one input topic (1 is normal; >1 = mixed input)
 
 int32 occupied_voxels
 int32 changes_appeared

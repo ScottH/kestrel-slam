@@ -173,6 +173,10 @@
         {
           "value": "/kestrel/status.dropped_frames",
           "enabled": false
+        },
+        {
+          "value": "/kestrel/status.stale_frames",
+          "enabled": false
         }
       ]
     },

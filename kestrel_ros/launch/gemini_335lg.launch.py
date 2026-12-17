@@ -26,6 +26,8 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+from kestrel_capture.exposure import EXPOSURE_ARGUMENTS, driver_exposure_arguments
+
 sys.path.insert(0, os.path.dirname(__file__))
 import kestrel_launch_common as common  # noqa: E402
 
@@ -58,7 +60,7 @@ def _camera(ctx):
         'left_ir_width': width, 'left_ir_height': height, 'left_ir_fps': get('fps'),
         'right_ir_width': width, 'right_ir_height': height, 'right_ir_fps': get('fps'),
         'left_ir_format': 'Y8', 'right_ir_format': 'Y8',
-        'enable_ir_auto_exposure': 'true',
+        **driver_exposure_arguments(get),   # same IR exposure options as the capture tool
         'enable_depth': 'false', 'enable_point_cloud': 'false', 'enable_color': 'false',
         'enable_accel': 'true', 'enable_gyro': 'true', 'enable_sync_output_accel_gyro': 'true',
         'accel_rate': get('imu_rate'), 'gyro_rate': get('imu_rate'),
@@ -90,7 +92,7 @@ def generate_launch_description() -> LaunchDescription:
                                       description=a.description)
         args.append(a)
     args += [DeclareLaunchArgument(n, default_value=d, description=desc)
-             for n, d, desc in CAMERA_ARGUMENTS]
+             for n, d, desc in CAMERA_ARGUMENTS + EXPOSURE_ARGUMENTS]
     mount = Node(
         package='tf2_ros', executable='static_transform_publisher', name='camera_mount',
         arguments=['--x', LaunchConfiguration('mount_x'), '--y', LaunchConfiguration('mount_y'),

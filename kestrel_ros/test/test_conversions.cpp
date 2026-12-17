@@ -184,3 +184,14 @@ TEST(Conversions, TwistCovarianceRotatesIntoTheBaseFrame) {
   EXPECT_NEAR(ros[6 * 1 + 1], 4e-4, 1e-12);  // base y ← body x
   EXPECT_NEAR(ros[6 * 5 + 5], 1e-6, 1e-15);
 }
+
+TEST(Conversions, MonotonicStampsRejectRepeatsAndOlderStamps) {
+  // Two replays of one bag on the same ROS domain: the second one's frames repeat or go back.
+  kestrel_ros::MonotonicStamps s;
+  EXPECT_TRUE(s.accept(100));
+  EXPECT_TRUE(s.accept(200));
+  EXPECT_FALSE(s.accept(200));  // duplicate
+  EXPECT_FALSE(s.accept(150));  // older
+  EXPECT_TRUE(s.accept(201));
+  EXPECT_EQ(s.rejected(), 2);
+}

@@ -76,6 +76,7 @@
 #include "kestrel_interfaces/srv/reset_map.hpp"
 #include "kestrel_interfaces/srv/save_map.hpp"
 #include "kestrel_ros/conversions.hpp"
+#include "kestrel_ros/profile.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rosbag2_interfaces/srv/resume.hpp"
 
@@ -564,11 +565,36 @@ class KestrelNode : public rclcpp::Node {
       return;
     }
     const auto t0 = SteadyClock::now();
+    const auto since = [](SteadyClock::time_point from) {
+      return std::chrono::duration<double, std::milli>(SteadyClock::now() - from).count();
+    };
     const auto out = slam_->addStereo(t, frame.left, frame.right, mask);
-    const double ms = std::chrono::duration<double, std::milli>(SteadyClock::now() - t0).count();
+    const double ms = since(t0);
     frame_ms_.push_back(ms);
+    kestrel_ros::FrameTiming timing;
+    timing.t = t;
+    timing.queued = queued;
+    timing.slam = ms;
+    const auto& fs = slam_->odometry().lastFrame().stats;
+    timing.preprocess = fs.ms_preprocess;
+    timing.track = fs.ms_track;
+    timing.detect = fs.ms_detect;
+    timing.stereo = fs.ms_stereo;
+    timing.frontend = fs.ms_total;
+    struct Record {  // stores the timing however this function returns
+      std::vector<kestrel_ros::FrameTiming>& rows;
+      kestrel_ros::FrameTiming& timing;
+      SteadyClock::time_point t0;
+      ~Record() {
+        timing.total = std::chrono::duration<double, std::milli>(SteadyClock::now() - t0).count();
+        rows.push_back(timing);
+      }
+    } record{frame_timings_, timing, t0};
     if (!out) return;
     const auto& odo = out->odometry;
+    timing.keyframe = odo.is_keyframe;
+    timing.solve = odo.solve_ms;
+    const auto t_publish = SteadyClock::now();
     if (odo.initialized) {
       trajectory_.emplace_back(t, odo.state.pose());
       if (out->localized) trajectory_map_.emplace_back(t, out->T_map_body);
@@ -582,9 +608,12 @@ class KestrelNode : public rclcpp::Node {
       if (rclcpp::ok()) publishFrame(t, *out);
     }
     publishStatus(t, &*out, ms, frame, queued, false);
+    timing.publish = since(t_publish);
     if (odo.is_keyframe && t - last_map_publish_ >= map_period_s_ && rclcpp::ok()) {
       last_map_publish_ = t;
+      const auto t_map = SteadyClock::now();
       publishMap(t);
+      timing.map_publish = since(t_map);
     }
   }
 
@@ -849,6 +878,74 @@ class KestrelNode : public rclcpp::Node {
     status_pub_->publish(s);
   }
 
+  /// Writes frame_timing.csv and keyframe_timing.csv to `dir`; returns the JSON summary
+  /// ({"frame": {stage: spread}, "keyframe": {...}}) for node_stats.json.
+  std::string writeTimings(const fs::path& dir) const {
+    const auto& rows = frame_timings_;
+    std::ofstream f(dir / "frame_timing.csv");
+    f << "t,keyframe,queued,preprocess,track,detect,stereo,frontend,solve,slam,publish,"
+         "map_publish,total\n";
+    f << std::fixed << std::setprecision(3);
+    for (const auto& r : rows) {
+      f << std::setprecision(9) << r.t << std::setprecision(3) << ',' << r.keyframe << ','
+        << r.queued << ',' << r.preprocess << ',' << r.track << ',' << r.detect << ',' << r.stereo
+        << ',' << r.frontend << ',' << r.solve << ',' << r.slam << ',' << r.publish << ','
+        << r.map_publish << ',' << r.total << '\n';
+    }
+    const auto column = [&rows](auto field, bool keyframes_only) {
+      std::vector<double> v;
+      for (const auto& r : rows) {
+        if (!keyframes_only || r.keyframe) v.push_back(field(r));
+      }
+      return v;
+    };
+    using FT = kestrel_ros::FrameTiming;
+    // The SLAM time not spent in the front end or the smoother: keyframe bookkeeping and, in
+    // replays (synchronous loop closure), the whole loop closer.
+    const auto rest = [](const FT& r) { return r.slam - r.frontend - r.solve; };
+    std::vector<std::pair<std::string, std::vector<double>>> frame = {
+        {"total", column([](const FT& r) { return r.total; }, false)},
+        {"frontend", column([](const FT& r) { return r.frontend; }, false)},
+        {"preprocess", column([](const FT& r) { return r.preprocess; }, false)},
+        {"track", column([](const FT& r) { return r.track; }, false)},
+        {"detect", column([](const FT& r) { return r.detect; }, false)},
+        {"stereo", column([](const FT& r) { return r.stereo; }, false)},
+        {"publish", column([](const FT& r) { return r.publish; }, false)},
+        {"keyframe_solve", column([](const FT& r) { return r.solve; }, true)},
+        {"keyframe_rest", column(rest, true)},
+        {"keyframe_map_publish", column([](const FT& r) { return r.map_publish; }, true)},
+        {"keyframe_total", column([](const FT& r) { return r.total; }, true)}};
+    std::vector<kestrel::LoopCloser::KeyframeTiming> kfs;
+    if (const auto* lc = slam_->loopCloser()) kfs = lc->keyframeTimings();
+    std::ofstream k(dir / "keyframe_timing.csv");
+    k << "t,describe,graph,detect,disparity,persistence,voxels,rebuild,map_points,total\n";
+    for (const auto& r : kfs) {
+      k << std::fixed << std::setprecision(9) << r.t << std::setprecision(3) << ',' << r.describe
+        << ',' << r.graph << ',' << r.detect << ',' << r.disparity << ',' << r.persistence << ','
+        << r.voxels << ',' << r.rebuild << ',' << r.map_points << ',' << r.total << '\n';
+    }
+    using KT = kestrel::LoopCloser::KeyframeTiming;
+    const auto kcol = [&kfs](auto field) {
+      std::vector<double> v;
+      for (const auto& r : kfs) v.push_back(field(r));
+      return v;
+    };
+    std::vector<std::pair<std::string, std::vector<double>>> loop = {
+        {"total", kcol([](const KT& r) { return r.total; })},
+        {"describe", kcol([](const KT& r) { return r.describe; })},
+        {"graph", kcol([](const KT& r) { return r.graph; })},
+        {"detect", kcol([](const KT& r) { return r.detect; })},
+        {"disparity", kcol([](const KT& r) { return r.disparity; })},
+        {"persistence", kcol([](const KT& r) { return r.persistence; })},
+        {"voxels", kcol([](const KT& r) { return r.voxels; })},
+        {"rebuild", kcol([](const KT& r) { return r.rebuild; })},
+        {"map_points", kcol([](const KT& r) { return r.map_points; })}};
+    return "{\n    \"frames\": " + std::to_string(rows.size()) +
+           ", \"keyframes\": " + std::to_string(kfs.size()) +
+           ",\n    \"frame\": " + kestrel_ros::spreadJson(frame, "    ") +
+           ",\n    \"loop_closer_keyframe\": " + kestrel_ros::spreadJson(loop, "    ") + "\n  }";
+  }
+
   /// End of the run (shutdown): let loop closure finish, then write the same files as run_vio.
   void finishRun() {
     if (!slam_) return;
@@ -908,8 +1005,8 @@ class KestrelNode : public rclcpp::Node {
           << ",\n  \"max_input_publishers\": " << publishers
           << ",\n  \"laser_frames_skipped\": " << laser_skipped_
           << ",\n  \"frame_ms_median\": " << pct(0.5) << ",\n  \"frame_ms_p95\": " << pct(0.95)
-          << ",\n  \"camera\": {\"model\": \"" << cam.model << "\", \"width\": " << cam.width
-          << ", \"height\": " << cam.height
+          << ",\n  \"timing_ms\": " << writeTimings(dir) << ",\n  \"camera\": {\"model\": \""
+          << cam.model << "\", \"width\": " << cam.width << ", \"height\": " << cam.height
           << ",\n    \"left\": {\"fx_fy_cx_cy\": " << intrinsics(cam.left)
           << "},\n    \"right\": {\"fx_fy_cx_cy\": " << intrinsics(cam.right)
           << "},\n    \"T_imu_left\": " << matrix(cam.T_imu_left)
@@ -1122,6 +1219,7 @@ class KestrelNode : public rclcpp::Node {
   gtsam::Pose3 T_base_body_;
   std::vector<std::pair<double, gtsam::Pose3>> trajectory_, trajectory_map_;
   std::vector<double> frame_ms_;
+  std::vector<kestrel_ros::FrameTiming> frame_timings_;  ///< worker thread only
   double last_map_publish_ = -1e18;
   int keyframes_ = 0, occupied_voxels_ = 0, changes_appeared_ = 0, changes_disappeared_ = 0;
   int points_alive_ = 0, points_pruned_ = 0, laser_skipped_ = 0;

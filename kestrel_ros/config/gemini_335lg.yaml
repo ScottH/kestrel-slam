@@ -30,6 +30,13 @@ imu:
   gyro_random_walk: 4.0e-5
   rate_hz: 200
 
+estimator:
+  # A keyframe at most every 0.2 s (default 0.1): handheld / ground-robot speeds do not need
+  # more, and each keyframe costs a smoother update plus loop-closure and voxel work. On the
+  # office2 recording live on a 4-core laptop: 9 % → 2.5 % frames dropped, same end-point error
+  # (docs/ros.md §4). The EuRoC / TUM-VI configs keep 0.1: fast drone motion (MH_04/05) needs it.
+  keyframe_interval_s: 0.2
+
 frontend:
   max_features: 200
   use_clahe: true     # IR images are often low-contrast

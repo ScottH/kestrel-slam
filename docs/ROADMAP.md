@@ -733,8 +733,9 @@ of guessing.
 - [ ] Profiling (perf / tracing) on x86 and Jetson Orin
   - [x] Per-stage timing in the ROS node (`frame_timing.csv`, `keyframe_timing.csv`,
         `node_stats.json` → `timing_ms`; `docs/ros.md` §4): office2 on the laptop and gpubox
-  - [ ] Act on it: map publishing off the worker thread (it waits for the voxel lock), fewer
-        keyframes (7/s now), cheaper detection; then live at 30 fps on the laptop
+  - [x] Map publishing off the worker thread (it waited for the voxel lock); Gemini config
+        `keyframe_interval_s: 0.2` (laptop live office2: 31 % → 2.5 % frames dropped)
+  - [ ] Cheaper detection (11 ms / frame on the laptop); pipeline the smoother with the front end
 - [ ] Regression guard in CI: see "Regression testing" (quick CI regression test)
 - [ ] Metrics beyond ATE in `regression_report.py` (📖 HB §18.8, p. 545–547; §II.3, p. 191–192;
       `tools/metrics.py`, results in `docs/benchmarks.md`):

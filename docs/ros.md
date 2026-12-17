@@ -169,6 +169,10 @@ All parameters are listed with `--help`. The important ones:
   keyframe rather than extrapolate.
 * **Live vs. replay.** Live, loop closure runs in its own thread, so the odometry never waits for
   a pose-graph optimization. Replay (`deterministic`) runs it inline, like `run_vio`.
+* **Map topics on their own thread.** Every `map_period_s` (on a keyframe) the worker only asks;
+  a map thread builds and publishes the path, pose graph, points, voxels and grid. A voxel
+  snapshot waits for the voxel lock, which the loop closer holds while it integrates or rebuilds;
+  on the worker that stalled tracking by up to 270 ms on a laptop and dropped frames.
 
 ### Where the time goes (profiling)
 
@@ -176,15 +180,16 @@ With `output_dir` set, every run writes the time of each stage (wall-clock milli
 
 * `frame_timing.csv`: one row per processed frame. Front end (`preprocess`, `track`, `detect`,
   `stereo`, total `frontend`), the smoother update (`solve`, keyframes), all of
-  `SlamSystem::addStereo` (`slam`), publishing (`publish`, and `map_publish` every `map_period_s`)
-  and the frame's whole turn on the worker thread (`total`). At 30 fps live, `total` must average
+  `SlamSystem::addStereo` (`slam`), publishing (`publish`) and the frame's whole turn on the
+  worker thread (`total`). At 30 fps live, `total` must average
   under 33 ms or frames are dropped (`queued` shows the backlog).
 * `keyframe_timing.csv`: one row per keyframe in the loop closer: ORB description (`describe`),
   pose graph (`graph`), place recognition + verification + optimization (`detect`), dense stereo
   (`disparity`, shared by persistence and the voxel map), `persistence`, voxel integration
   (`voxels`), voxel rebuilds after loop closures (`rebuild`) and map points (`map_points`). Live
   this runs in its own thread; in replays it is part of the frame's `slam` time.
-* `node_stats.json` → `timing_ms`: median, p95 and mean of every column.
+* `node_stats.json` → `timing_ms`: median, p95 and mean of every column, and of the map thread's
+  publishes (`map_thread.publish`).
 
 The office2 recording (69 s, 2063 frames, 501 keyframes), replayed (`deterministic`) and live
 (`deterministic:=false`, the bag at real time):
@@ -199,10 +204,25 @@ The office2 recording (69 s, 2063 frames, 501 keyframes), replayed (`determinist
 | map publish (every 2 s), p95 | 270 ms | 14 ms |
 | loop closer per keyframe (mean) | 156 ms (describe 40, voxels 64) | 58 ms (describe 14, voxels 20) |
 
-Findings: keyframes come every ~0.14 s (7 per second), so the smoother and the loop closer run 7
-times a second; the front end alone uses 2/3 of the laptop's frame budget; and `publishMap` runs
-on the worker thread and waits for `voxel_mutex_`, which the loop-closure thread holds while it
-integrates or rebuilds voxels (the 270 ms spikes that make the laptop drop frames).
+Findings: keyframes came every ~0.14 s (7 per second), so the smoother and the loop closer ran 7
+times a second; the front end alone uses 2/3 of the laptop's frame budget; and `publishMap` ran
+on the worker thread and waited for `voxel_mutex_`, which the loop-closure thread holds while it
+integrates or rebuilds voxels (the 270 ms spikes that made the laptop drop frames).
+
+What was done about it (laptop, office2 live):
+
+| | frames dropped | worker mean / p95 | end-point error (map) | loops |
+|---|---|---|---|---|
+| before | 30.7 % | 44.5 / 81 ms | 0.32 m | 2 |
+| map topics on their own thread | 9.1 % | 32.1 / 75 ms | 0.30 m | 2 |
+| + `keyframe_interval_s: 0.2` (Gemini config) | 2.5 % | 23.4 / 47 ms | 0.11 m | 2 |
+| (0.25 instead: loop closure missed the loop) | 2.6 % | 23.0 / 42 ms | 0.42 m | 0 |
+
+On the 122 s office loop (replay) 0.2 gives 0.126 m end-point error vs 0.137 m with 0.1. The
+regression suite (EuRoC + TUM-VI, 3 starts each) does not support 0.2 as a global default: mean
+ATE barely moves (VIO 0.090 → 0.091 m, SLAM final 0.030 → 0.033 m) and median time per frame
+halves (15 → 8 ms), but 5 of 12 sequences exceed the tolerances (fast EuRoC MH_04/05; TUM-VI
+room5 gains 3 wrong loops). So only the Gemini configuration uses it.
 
 ## 5. Visualization
 

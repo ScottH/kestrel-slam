@@ -204,6 +204,7 @@ void LoopCloser::loadMap(const KeyframeMap& map, bool fixed) {
     edges_.push_back(e);
   }
   if (!values.empty()) isam_->update(graph, values);
+  countPoints();
   map_loaded_ = true;
   loaded_ = map;
   loaded_.keyframes.clear();
@@ -727,6 +728,7 @@ void LoopCloser::process(KeyframeInput kf) {
   stepVoxelRebuild();
   timing.rebuild = lap();
   refreshMapPoints(kf.t);
+  countPoints();
   timing.map_points = lap();
   timing.total = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
   std::lock_guard<std::mutex> lock(state_mutex_);
@@ -1031,13 +1033,23 @@ PersistenceStats LoopCloser::persistenceStats() const {
   return persistence_stats_;
 }
 
-void LoopCloser::pointCounts(int* alive, int* pruned) const {
-  std::lock_guard<std::mutex> lock(state_mutex_);
-  *alive = *pruned = 0;
-  for (const auto& [id, r] : records_) {
-    *pruned += r.states.pruned_count;
-    *alive += r.states.with_depth - r.states.pruned_count;
+void LoopCloser::countPoints() {
+  int alive = 0, pruned = 0;
+  for (const auto& [id, r] : records_) {  // records_ belongs to the processing thread
+    pruned += r.states.pruned_count;
+    alive += r.states.with_depth - r.states.pruned_count;
   }
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  points_alive_ = alive;
+  points_pruned_ = pruned;
+}
+
+void LoopCloser::pointCounts(int* alive, int* pruned) const {
+  // Counted by the processing thread after each keyframe: records_ must not be read from here
+  // (other threads, e.g. the node's map publisher, call this while keyframes are processed).
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  *alive = points_alive_;
+  *pruned = points_pruned_;
 }
 
 }  // namespace kestrel

@@ -37,6 +37,7 @@
 #include <tf2_ros/transform_listener.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -104,6 +105,10 @@ class KestrelNode : public rclcpp::Node {
     createSubscriptions();
     worker_ = std::thread([this] { workerLoop(); });
     if (covariance_period_s_ > 0) cov_thread_ = std::thread([this] { covarianceLoop(); });
+    // Map topics are built on their own thread: a voxel snapshot waits for the voxel lock, which
+    // the loop closer holds while it integrates or rebuilds (up to ~0.3 s on a laptop). On the
+    // worker that stalled tracking and dropped frames (docs/ros.md §4).
+    map_thread_ = std::thread([this] { mapLoop(); });
     // Replays: the player starts paused and is resumed only once this node sees it publishing
     // every input (checkStart). Neither side sends data into an undiscovered graph, and a
     // replay that gets no input fails with a message instead of waiting forever.
@@ -138,6 +143,12 @@ class KestrelNode : public rclcpp::Node {
     }
     cov_cv_.notify_all();
     if (cov_thread_.joinable()) cov_thread_.join();
+    {
+      std::lock_guard<std::mutex> lock(map_mutex_);
+      map_stop_ = true;
+    }
+    map_cv_.notify_all();
+    if (map_thread_.joinable()) map_thread_.join();
     kestrel::setLogSink({});
   }
 
@@ -540,7 +551,8 @@ class KestrelNode : public rclcpp::Node {
   }
 
   void rebuildSystem() {
-    slam_.reset();  // joins the old loop-closure thread
+    std::lock_guard<std::mutex> slam_lock(slam_mutex_);  // the map thread may be using slam_
+    slam_.reset();                                       // joins the old loop-closure thread
     {
       std::lock_guard<std::mutex> lock(prediction_mutex_);
       prediction_.reset();
@@ -611,9 +623,38 @@ class KestrelNode : public rclcpp::Node {
     timing.publish = since(t_publish);
     if (odo.is_keyframe && t - last_map_publish_ >= map_period_s_ && rclcpp::ok()) {
       last_map_publish_ = t;
-      const auto t_map = SteadyClock::now();
-      publishMap(t);
-      timing.map_publish = since(t_map);
+      {
+        std::lock_guard<std::mutex> lock(map_mutex_);
+        map_request_ = t;  // a newer request replaces one not yet served
+      }
+      map_cv_.notify_one();
+    }
+  }
+
+  /// Map thread: publishes the map topics when the worker asks (every map_period_s, on keyframes).
+  void mapLoop() {
+    for (;;) {
+      double t = 0.0;
+      {
+        std::unique_lock<std::mutex> lock(map_mutex_);
+        map_cv_.wait(lock, [this] { return map_stop_ || map_request_.has_value(); });
+        if (map_stop_) return;
+        t = *map_request_;
+        map_request_.reset();
+      }
+      const auto t0 = SteadyClock::now();
+      {
+        std::lock_guard<std::mutex> slam_lock(slam_mutex_);
+        if (!slam_ || !rclcpp::ok()) continue;
+        try {
+          publishMap(t);
+        } catch (const std::exception& e) {
+          RCLCPP_WARN(get_logger(), "map publish: %s", e.what());
+        }
+      }
+      const double ms = std::chrono::duration<double, std::milli>(SteadyClock::now() - t0).count();
+      std::lock_guard<std::mutex> lock(map_mutex_);
+      map_publish_ms_.push_back(ms);
     }
   }
 
@@ -801,7 +842,10 @@ class KestrelNode : public rclcpp::Node {
     }
     path_pub_->publish(path);
     graph_pub_->publish(poseGraphMarkers(stamp, map_frame_, centres, lc->loops()));
-    lc->pointCounts(&points_alive_, &points_pruned_);
+    int alive = 0, pruned = 0;
+    lc->pointCounts(&alive, &pruned);
+    points_alive_ = alive;
+    points_pruned_ = pruned;
     if (points_pub_->get_subscription_count() > 0) {
       std::vector<std::pair<gtsam::Point3, float>> pts;
       for (const auto& mp : lc->mapPoints()) pts.emplace_back(mp.p, mp.persistence);
@@ -883,14 +927,13 @@ class KestrelNode : public rclcpp::Node {
   std::string writeTimings(const fs::path& dir) const {
     const auto& rows = frame_timings_;
     std::ofstream f(dir / "frame_timing.csv");
-    f << "t,keyframe,queued,preprocess,track,detect,stereo,frontend,solve,slam,publish,"
-         "map_publish,total\n";
+    f << "t,keyframe,queued,preprocess,track,detect,stereo,frontend,solve,slam,publish,total\n";
     f << std::fixed << std::setprecision(3);
     for (const auto& r : rows) {
       f << std::setprecision(9) << r.t << std::setprecision(3) << ',' << r.keyframe << ','
         << r.queued << ',' << r.preprocess << ',' << r.track << ',' << r.detect << ',' << r.stereo
         << ',' << r.frontend << ',' << r.solve << ',' << r.slam << ',' << r.publish << ','
-        << r.map_publish << ',' << r.total << '\n';
+        << r.total << '\n';
     }
     const auto column = [&rows](auto field, bool keyframes_only) {
       std::vector<double> v;
@@ -913,7 +956,6 @@ class KestrelNode : public rclcpp::Node {
         {"publish", column([](const FT& r) { return r.publish; }, false)},
         {"keyframe_solve", column([](const FT& r) { return r.solve; }, true)},
         {"keyframe_rest", column(rest, true)},
-        {"keyframe_map_publish", column([](const FT& r) { return r.map_publish; }, true)},
         {"keyframe_total", column([](const FT& r) { return r.total; }, true)}};
     std::vector<kestrel::LoopCloser::KeyframeTiming> kfs;
     if (const auto* lc = slam_->loopCloser()) kfs = lc->keyframeTimings();
@@ -943,7 +985,14 @@ class KestrelNode : public rclcpp::Node {
     return "{\n    \"frames\": " + std::to_string(rows.size()) +
            ", \"keyframes\": " + std::to_string(kfs.size()) +
            ",\n    \"frame\": " + kestrel_ros::spreadJson(frame, "    ") +
-           ",\n    \"loop_closer_keyframe\": " + kestrel_ros::spreadJson(loop, "    ") + "\n  }";
+           ",\n    \"loop_closer_keyframe\": " + kestrel_ros::spreadJson(loop, "    ") +
+           ",\n    \"map_thread\": " +
+           kestrel_ros::spreadJson({{"publish", mapPublishMs()}}, "    ") + "\n  }";
+  }
+
+  std::vector<double> mapPublishMs() const {
+    std::lock_guard<std::mutex> lock(map_mutex_);
+    return map_publish_ms_;
   }
 
   /// End of the run (shutdown): let loop closure finish, then write the same files as run_vio.
@@ -1221,8 +1270,20 @@ class KestrelNode : public rclcpp::Node {
   std::vector<double> frame_ms_;
   std::vector<kestrel_ros::FrameTiming> frame_timings_;  ///< worker thread only
   double last_map_publish_ = -1e18;
-  int keyframes_ = 0, occupied_voxels_ = 0, changes_appeared_ = 0, changes_disappeared_ = 0;
-  int points_alive_ = 0, points_pruned_ = 0, laser_skipped_ = 0;
+  int keyframes_ = 0;
+  // Written by the map thread, read by the worker (status).
+  std::atomic<int> occupied_voxels_{0}, changes_appeared_{0}, changes_disappeared_{0};
+  std::atomic<int> points_alive_{0}, points_pruned_{0};
+  // Map thread (mapLoop): requests from the worker, guarded by map_mutex_.
+  std::thread map_thread_;
+  mutable std::mutex map_mutex_;
+  std::condition_variable map_cv_;
+  std::optional<double> map_request_;
+  bool map_stop_ = false;
+  std::vector<double> map_publish_ms_;  ///< guarded by map_mutex_
+  /// Held by the map thread while it uses slam_, and by rebuildSystem while it replaces slam_.
+  std::mutex slam_mutex_;
+  int laser_skipped_ = 0;
   uint64_t change_id_ = 0;
 
   // IMU-rate prediction (guarded by prediction_mutex_)

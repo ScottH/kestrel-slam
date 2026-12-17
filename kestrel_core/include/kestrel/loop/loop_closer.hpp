@@ -289,7 +289,10 @@ class LoopCloser {
   std::map<int, gtsam::Pose3> optimized_;  // keyframe id → map pose
   std::map<int, double> times_;            // keyframe id → time
   std::vector<LoopEvent> loops_;
-  std::vector<KeyframeTiming> timings_;  ///< guarded by state_mutex_
+  std::vector<KeyframeTiming> timings_;       ///< guarded by state_mutex_
+  int points_alive_ = 0, points_pruned_ = 0;  ///< guarded by state_mutex_ (from records_)
+  /// Recounts points_alive_ / points_pruned_ from records_ (processing thread).
+  void countPoints();
   gtsam::Pose3 T_map_odom_;
   bool relocalized_ = false;
   double relocalization_t_ = -1.0;

@@ -12,6 +12,37 @@ landmarks and `~/status`. Import `tools/foxglove/kestrel_ros_layout.json` for th
 [ros.md](ros.md) §5. The rest of this page describes `run_vio`'s own, more detailed stream:
 features in the image, the window factor graph, and ground-truth error.
 
+## A saved map
+
+`kestrel_map_view` shows a saved map (`save_map` / `mapping.save_path`) without a camera, a bag or
+ROS. Use it to look at a map after a session, or to compare two maps (e.g. before and after a
+session extended it).
+
+```bash
+export KESTREL_DATA_DIR=~/code/kestrel_slam/data
+docker compose run --rm shell \
+  /ws/install/kestrel_core/lib/kestrel_core/kestrel_map_view /data/maps/bigoffice.yml.gz \
+  --config /ws/src/kestrel_slam/kestrel_ros/config/gemini_335lg.yaml
+```
+
+This writes `/data/maps/bigoffice.yml.gz.mcap` (change it with `--mcap FILE`). Open the file in
+Foxglove (**Open local file**) and import **`tools/foxglove/kestrel_map_layout.json`**. Add
+`--serve [--port 8765]` to also serve the map on `ws://<machine>:8765` until Ctrl-C; it is sent
+again every 2 s, so a client can connect at any time. Pass the same `--config` the map was made
+with: the camera extrinsics place the map points, and `mapping` gives the voxel size and the
+persistence lifetime. The voxel map is read from `<map>.voxels.ot` when it exists. Expect a few
+seconds and a few MB for a 300 m office map (1413 keyframes, 133 k voxels: 8 s, 2.3 MB).
+
+| Panel | Shows |
+|---|---|
+| **3D: Map** | the voxel map `/map/voxels` (coloured by height), the 2-D occupancy grid `/map/grid`, and `/map/sessions`: each recording session's keyframe path in **its own colour**, labelled with its name and keyframe count, plus every **loop closure** (magenta), including the ones that joined a later session to the map |
+| **3D: Persistence** (top-down) | the map points `/map/points` coloured by persistence at the map's newest time (green = surely still there → red = probably gone), with the session paths |
+| **Map stats** | `/map/stats`: sessions, keyframes, odometry and loop edges, map points, occupied voxels |
+| **Log** | a one-line summary |
+
+Everything is logged once at the time of the map's newest keyframe. Stale keyframes, whose view
+changed, keep their pose but show no points.
+
 ## Live
 
 ```bash
@@ -96,4 +127,5 @@ settings and pick the topic from the table above. Every message path for plots i
 | `/map/changes` | `foxglove.SceneUpdate` | one cube per confirmed change, lifetime 2 min |
 | `/map/points` | `foxglove.PointCloud` | sparse map points, x y z + `persistence` (0–1) |
 | `/map/stats` | JSON (`kestrel.MapStats`) | voxels, scans, integration ms, changes, rebuilds, map points |
+| `/map/sessions` | `foxglove.SceneUpdate` | `kestrel_map_view` only: one path per session (own colour, name label) and the loop edges (frame `map`) |
 | `/log` | `foxglove.Log` | estimator messages |

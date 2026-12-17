@@ -75,6 +75,12 @@ struct FrameExtras {
   int loops = -1;                            ///< total loop closures so far (-1: unknown)
 };
 
+/// One recording session of a saved map (logMapSessions).
+struct MapSessionPath {
+  std::string name;
+  std::vector<gtsam::Pose3> keyframes;  ///< map frame, in time order
+};
+
 class FoxgloveVisualizer {
  public:
   /// Starts the requested sinks. Throws std::runtime_error if e.g. the port is in use.
@@ -110,6 +116,11 @@ class FoxgloveVisualizer {
                    const OccupancyGrid2D& grid);
   /// Change events (shown for two minutes each).
   void logChanges(double t, const std::vector<ChangeEvent>& events, double voxel_size);
+  /// A saved map's sessions (kestrel_map_view) on /map/sessions: each session's keyframe path in
+  /// its own colour, labelled with its name, and every loop-closure edge (magenta), including
+  /// those that join sessions.
+  void logMapSessions(double t, const std::vector<MapSessionPath>& sessions,
+                      const std::vector<std::pair<gtsam::Point3, gtsam::Point3>>& loop_edges);
   /// Sparse map points with their persistence posterior (M7).
   void logMapPoints(double t, const std::vector<std::pair<gtsam::Point3, float>>& points);
   /// Map statistics as JSON (for Foxglove's Plot panel).

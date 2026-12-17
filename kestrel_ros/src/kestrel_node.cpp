@@ -450,6 +450,7 @@ class KestrelNode : public rclcpp::Node {
         auto cmd = std::move(commands_.front());
         commands_.pop_front();
         lock.unlock();
+        collectSafely();  // a pipelined frame first: commands see a finished state
         cmd();
         lock.lock();
       }
@@ -462,6 +463,14 @@ class KestrelNode : public rclcpp::Node {
         } catch (const std::exception& e) {
           RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "cannot start yet: %s", e.what());
         }
+        lock.lock();
+        continue;
+      }
+      // Live, pipelined: nothing to track, so take the running frame's result now instead of
+      // after the next frame (replays keep the fixed order, for identical results).
+      if (!deterministic_ && slam_->started() && !frameReady()) {
+        lock.unlock();
+        collectSafely();
         lock.lock();
         continue;
       }
@@ -550,7 +559,16 @@ class KestrelNode : public rclcpp::Node {
     rebuildSystem();
   }
 
+  void collectSafely() {
+    try {
+      collectPending();
+    } catch (const std::exception& e) {
+      RCLCPP_ERROR(get_logger(), "frame: %s", e.what());
+    }
+  }
+
   void rebuildSystem() {
+    pending_.clear();
     std::lock_guard<std::mutex> slam_lock(slam_mutex_);  // the map thread may be using slam_
     slam_.reset();                                       // joins the old loop-closure thread
     {
@@ -576,18 +594,47 @@ class KestrelNode : public rclcpp::Node {
       publishStatus(t, nullptr, 0.0, frame, queued, true);
       return;
     }
+    // Sequential: track, estimate, result. Pipelined (estimator.pipelined): this frame is
+    // tracked while the previous one's estimator finishes; then that result, then this start.
+    if (!slam_->track(t, frame.left, frame.right, mask)) return;
+    if (slam_->started()) handleResult(slam_->collect());
+    pending_.push_back(Pending{frame, queued});
+    slam_->start();
+    if (!slam_->pipelined()) handleResult(slam_->collect());
+  }
+
+  /// The frame passed to the SlamSystem whose result is still to come (oldest first).
+  struct Pending {
+    Frame frame;
+    int queued = 0;
+  };
+
+  /// Pipelined: the started frame's result, if any (before commands, at the end, and live when
+  /// no frame is waiting, so that results are not held back for the next frame).
+  void collectPending() {
+    if (slam_ && slam_->started()) handleResult(slam_->collect());
+  }
+
+  void handleResult(const std::optional<kestrel::SlamSystem::Output>& out) {
     const auto t0 = SteadyClock::now();
     const auto since = [](SteadyClock::time_point from) {
       return std::chrono::duration<double, std::milli>(SteadyClock::now() - from).count();
     };
-    const auto out = slam_->addStereo(t, frame.left, frame.right, mask);
-    const double ms = since(t0);
+    if (pending_.empty()) return;
+    const Pending pending = std::move(pending_.front());
+    pending_.pop_front();
+    if (!out) return;
+    const Frame& frame = pending.frame;
+    const int queued = pending.queued;
+    const double t = out->t;
+    // Compute time of the frame: front end + estimator + loop closure (all of it in replays).
+    const double ms = out->track_ms + out->estimate_ms + out->loop_ms;
     frame_ms_.push_back(ms);
     kestrel_ros::FrameTiming timing;
     timing.t = t;
     timing.queued = queued;
     timing.slam = ms;
-    const auto& fs = slam_->odometry().lastFrame().stats;
+    const auto& fs = out->frame.stats;
     timing.preprocess = fs.ms_preprocess;
     timing.track = fs.ms_track;
     timing.detect = fs.ms_detect;
@@ -596,13 +643,14 @@ class KestrelNode : public rclcpp::Node {
     struct Record {  // stores the timing however this function returns
       std::vector<kestrel_ros::FrameTiming>& rows;
       kestrel_ros::FrameTiming& timing;
-      SteadyClock::time_point t0;
+      SteadyClock::time_point t0;  // handling (publishing) starts
+      double slam = 0.0;
       ~Record() {
-        timing.total = std::chrono::duration<double, std::milli>(SteadyClock::now() - t0).count();
+        timing.total =
+            slam + std::chrono::duration<double, std::milli>(SteadyClock::now() - t0).count();
         rows.push_back(timing);
       }
-    } record{frame_timings_, timing, t0};
-    if (!out) return;
+    } record{frame_timings_, timing, t0, ms};
     const auto& odo = out->odometry;
     timing.keyframe = odo.is_keyframe;
     timing.solve = odo.solve_ms;
@@ -899,7 +947,7 @@ class KestrelNode : public rclcpp::Node {
       s.landmarks_in_window = out->odometry.landmarks_in_window;
       s.outliers = static_cast<int>(out->odometry.outlier_ids.size());
       s.solve_ms = out->odometry.solve_ms;
-      s.tracked_features = static_cast<int>(slam_->odometry().lastFrame().features.size());
+      s.tracked_features = static_cast<int>(out->frame.features.size());
       keyframes_ += out->odometry.is_keyframe ? 1 : 0;
     }
     s.keyframes = keyframes_;
@@ -998,6 +1046,7 @@ class KestrelNode : public rclcpp::Node {
   /// End of the run (shutdown): let loop closure finish, then write the same files as run_vio.
   void finishRun() {
     if (!slam_) return;
+    collectSafely();
     slam_->finish();
     if (!output_dir_.empty()) {
       const fs::path dir(output_dir_);
@@ -1268,6 +1317,7 @@ class KestrelNode : public rclcpp::Node {
   gtsam::Pose3 T_base_body_;
   std::vector<std::pair<double, gtsam::Pose3>> trajectory_, trajectory_map_;
   std::vector<double> frame_ms_;
+  std::deque<Pending> pending_;                          ///< worker thread only
   std::vector<kestrel_ros::FrameTiming> frame_timings_;  ///< worker thread only
   double last_map_publish_ = -1e18;
   int keyframes_ = 0;

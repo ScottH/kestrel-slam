@@ -252,43 +252,17 @@ int main(int argc, char** argv) {
     const auto wall_start = std::chrono::steady_clock::now();
     const double t_first = start_frame < images.size() ? images[start_frame].t : 0.0;
 
-    for (std::size_t i = start_frame; i < end; ++i) {
-      const double t = images[i].t;
-      if (rate > 0.0) {  // pace to `rate` × real time
-        const auto due = wall_start + std::chrono::duration<double>((t - t_first) / rate);
-        std::this_thread::sleep_until(due);
-      }
-      // Deliver IMU up to (and a little past) the frame, as a live driver would.
-      while (next_imu < imu.size() && imu[next_imu].t <= t + 0.02) vio.addImu(imu[next_imu++]);
-      auto [left, right] = dataset.loadStereo(i);
-      cv::Mat mask;
-      if (!mask_dir.empty()) {
-        const auto file =
-            std::filesystem::path(mask_dir) / std::filesystem::path(images[i].left_path).filename();
-        if (std::filesystem::exists(file)) mask = cv::imread(file.string(), cv::IMREAD_GRAYSCALE);
-        masked_frames += !mask.empty();
-      }
-      if (overlay) {
-        const cv::Mat painted = overlay->apply(t - t_first, &left, &right);
-        overlay_frames += !painted.empty();
-        if (oracle_mask && !painted.empty()) {
-          mask = mask.empty() ? painted : (mask | painted);
-        }
-      }
-#ifdef KESTREL_WITH_FOXGLOVE
-      viz_time = t;
-#endif
-
-      const auto t0 = std::chrono::steady_clock::now();
-      const auto slam_out = slam.addStereo(t, left, right, mask);
-      const std::optional<kestrel::VioEstimator::Output> out =
-          slam_out ? std::optional<kestrel::VioEstimator::Output>(slam_out->odometry)
-                   : std::nullopt;
-      const double ms =
-          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    // One frame's result (sequential: this frame's; pipelined: the previous frame's).
+    std::size_t handled = 0;
+    const auto handle = [&](const std::optional<kestrel::SlamSystem::Output>& slam_out) {
+      if (!slam_out) return;
+      const double t = slam_out->t;
+      const cv::Mat& left = slam_out->left;
+      const kestrel::FeatureFrame& frame = slam_out->frame;
+      const kestrel::VioEstimator::Output* out = &slam_out->odometry;
+      // Compute time of this frame (front end + estimator + loop closure), as one addStereo().
+      const double ms = slam_out->track_ms + slam_out->estimate_ms + slam_out->loop_ms;
       frame_ms.push_back(ms);
-      if ((i - start_frame) % 100 == 0) rss_samples.emplace_back(t, residentMb());
-      if (!out) continue;
 
 #ifdef KESTREL_WITH_FOXGLOVE
       if (viz) {
@@ -307,7 +281,7 @@ int main(int argc, char** argv) {
           }
           extras.ground_truth = *T_est_gt * gt->T_world_body;
         }
-        viz->logFrame(t, left, vio.lastFrame(), *out, extras);
+        viz->logFrame(t, left, frame, *out, extras);
         if (out->is_keyframe) {
           // One snapshot of the window serves both the landmark cloud and the factor graph.
           const auto graph = vio.estimator().windowGraph();
@@ -353,7 +327,7 @@ int main(int argc, char** argv) {
         }
       }
 #endif
-      if (!out->initialized) continue;
+      if (!out->initialized) return;
       if (first_estimate_t < 0) first_estimate_t = t;
 
       kestrel::writeTum(est, t, out->state.pose());
@@ -369,20 +343,57 @@ int main(int argc, char** argv) {
       removed_factors += out->removed_factors;
       if (const auto* heat = vio.heatGrid()) blocked_sum += heat->blockedFraction();
       if (!video_path.empty()) {
-        const cv::Mat canvas = kestrel::FeatureTracker::drawDebug(left, vio.lastFrame());
+        const cv::Mat canvas = kestrel::FeatureTracker::drawDebug(left, frame);
         if (!video.isOpened()) {
           video.open(video_path, cv::VideoWriter::fourcc('m', 'p', '4', 'v'), config.camera.rate_hz,
                      canvas.size());
         }
         video.write(canvas);
       }
-      if (i % 200 == 0) {
+      if (++handled % 200 == 0) {
         const auto& p = out->state.position();
-        KLOG_INFO("frame " << i << "/" << end << "  t=" << std::fixed << std::setprecision(2) << t
-                           << "  p=(" << p.x() << ", " << p.y() << ", " << p.z() << ")  landmarks "
-                           << out->landmarks_in_window);
+        KLOG_INFO("frame " << handled << "/" << n << "  t=" << std::fixed << std::setprecision(2)
+                           << t << "  p=(" << p.x() << ", " << p.y() << ", " << p.z()
+                           << ")  landmarks " << out->landmarks_in_window);
       }
+    };
+    for (std::size_t i = start_frame; i < end; ++i) {
+      const double t = images[i].t;
+      if (rate > 0.0) {  // pace to `rate` × real time
+        const auto due = wall_start + std::chrono::duration<double>((t - t_first) / rate);
+        std::this_thread::sleep_until(due);
+      }
+      // Deliver IMU up to (and a little past) the frame, as a live driver would.
+      while (next_imu < imu.size() && imu[next_imu].t <= t + 0.02) vio.addImu(imu[next_imu++]);
+      auto [left, right] = dataset.loadStereo(i);
+      cv::Mat mask;
+      if (!mask_dir.empty()) {
+        const auto file =
+            std::filesystem::path(mask_dir) / std::filesystem::path(images[i].left_path).filename();
+        if (std::filesystem::exists(file)) mask = cv::imread(file.string(), cv::IMREAD_GRAYSCALE);
+        masked_frames += !mask.empty();
+      }
+      if (overlay) {
+        const cv::Mat painted = overlay->apply(t - t_first, &left, &right);
+        overlay_frames += !painted.empty();
+        if (oracle_mask && !painted.empty()) {
+          mask = mask.empty() ? painted : (mask | painted);
+        }
+      }
+#ifdef KESTREL_WITH_FOXGLOVE
+      viz_time = t;
+#endif
+
+      // Sequential: track, estimate, result. Pipelined (estimator.pipelined): track this frame
+      // while the previous one's estimator finishes, then take that result and start this one.
+      if (slam.track(t, left, right, mask)) {
+        if (slam.started()) handle(slam.collect());
+        slam.start();
+        if (!slam.pipelined()) handle(slam.collect());
+      }
+      if ((i - start_frame) % 100 == 0) rss_samples.emplace_back(t, residentMb());
     }
+    if (slam.started()) handle(slam.collect());  // the last frame (pipelined)
     (void)T_est_gt;
     // Let loop closure finish, then write the final optimized keyframe trajectory.
     slam.finish();

@@ -30,6 +30,11 @@ namespace kestrel {
 class SlamSystem {
  public:
   struct Output {
+    double t = 0.0;                            ///< the frame's time (as passed in)
+    cv::Mat left;                              ///< its raw left image
+    FeatureFrame frame;                        ///< its front-end output
+    double track_ms = 0.0, estimate_ms = 0.0;  ///< front end, estimator (FrameResult)
+    double loop_ms = 0.0;           ///< handing the keyframe to loop closure (all of it inline)
     VioEstimator::Output odometry;  ///< odometry result (odom frame)
     gtsam::Pose3 T_map_odom;        ///< current drift correction
     gtsam::Pose3 T_map_body;        ///< corrected pose (map frame)
@@ -46,6 +51,18 @@ class SlamSystem {
   /// As VisualInertialOdometry::addStereo, plus loop closure on keyframes.
   std::optional<Output> addStereo(double t, const cv::Mat& left, const cv::Mat& right,
                                   const cv::Mat& mask = cv::Mat());
+
+  /// The steps of addStereo() (VisualInertialOdometry::track / start / collect), for running
+  /// the estimator of one frame while the next is tracked (`estimator.pipelined`). Pipelined
+  /// callers: track(n), collect() → result of n-1, start(); at the end collect() the last one.
+  bool track(double t, const cv::Mat& left, const cv::Mat& right, const cv::Mat& mask = cv::Mat()) {
+    return odometry_.track(t, left, right, mask);
+  }
+  void start() { odometry_.start(); }
+  std::optional<Output> collect();
+  bool started() const { return odometry_.started(); }
+  bool resultReady() const { return odometry_.resultReady(); }
+  bool pipelined() const { return odometry_.pipelined(); }
 
   /// Waits until queued keyframes have gone through loop closure (offline runs, shutdown).
   void finish();

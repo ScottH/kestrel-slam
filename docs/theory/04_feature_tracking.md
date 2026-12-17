@@ -172,6 +172,16 @@ adaptive histogram equalization, `use_clahe`) boosts local contrast before detec
 It applies the same mapping to both stereo images, which preserves brightness constancy between
 them.
 
+**Cost.** New corners are Shi–Tomasi corners (`goodFeaturesToTrack`: the smaller eigenvalue of
+the gradient structure tensor, a quality threshold, 3×3 non-maximum suppression, then the minimum
+distance). Computing the response is most of the work. Kestrel computes it in horizontal strips
+(`kestrel/frontend/corner_detector.hpp`): at 848×480 the whole-image version's intermediate float
+images overflow a laptop's cache, and strips are 2.6× faster with the same corners. With
+`detect_half_resolution` the response is computed on the half-resolution pyramid level (already
+built for tracking) and the corners are refined at full resolution with `cornerSubPix`: another
+3× less work; the corners are slightly different, which on the benchmarks is accuracy-neutral on
+average.
+
 ---
 
 ## 7. Stereo matching by tracking

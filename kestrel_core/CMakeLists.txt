@@ -55,6 +55,7 @@ add_library(kestrel_core
   src/euroc.cpp
   src/dynamic_heat_grid.cpp
   src/dynamic_overlay.cpp
+  src/corner_detector.cpp
   src/feature_tracker.cpp
   src/imu.cpp
   src/keyframe_covariance.cpp
@@ -131,6 +132,7 @@ if(KESTREL_BUILD_TESTS)
   include(GoogleTest)
   set(KESTREL_TESTS
     test_config
+    test_corner_detector
     test_dynamic
     test_euroc
     test_feature_tracker

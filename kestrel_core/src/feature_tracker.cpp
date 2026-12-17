@@ -11,6 +11,8 @@
 #include <opencv2/imgproc.hpp>
 #include <opencv2/video/tracking.hpp>
 
+#include "kestrel/frontend/corner_detector.hpp"
+
 namespace kestrel {
 namespace {
 
@@ -225,7 +227,18 @@ FeatureFrame FeatureTracker::track(double t, const cv::Mat& left_in, const cv::M
     // Hot cells of the dynamic heat grid are closed for new corners only; the thinning above
     // already ran, so existing tracks there survive.
     if (!detection_mask.empty()) allowed.setTo(0, detection_mask);
-    cv::goodFeaturesToTrack(left, corners, wanted, 0.01, radius, allowed);
+    // goodFeaturesToTrack, with the response computed in cache-sized strips (corner_detector.hpp).
+    // buildOpticalFlowPyramid interleaves derivatives: pyramid[2] is the half-resolution image.
+    if (config_.detect_half_resolution && pyramid.size() > 2) {
+      const cv::Mat& half = pyramid[2];
+      cv::Mat half_allowed;  // allowed only where all four full-resolution pixels are
+      cv::resize(allowed, half_allowed, half.size(), 0, 0, cv::INTER_AREA);
+      half_allowed = half_allowed == 255;
+      corners = detectCorners(half, wanted, 0.01, 0.5 * radius, half_allowed);
+      for (auto& c : corners) c *= 2.0f;  // pyrDown: half pixel i is centred on full pixel 2i
+    } else {
+      corners = detectCorners(left, wanted, 0.01, radius, allowed);
+    }
     if (!corners.empty()) {
       cv::cornerSubPix(left, corners, cv::Size(5, 5), cv::Size(-1, -1),
                        cv::TermCriteria(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 20, 0.01));

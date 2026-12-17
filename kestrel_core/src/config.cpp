@@ -215,6 +215,7 @@ void visit(V& v, FrontendConfig& c) {
   v.field("stereo_epipolar_threshold_px", c.stereo_epipolar_threshold_px);
   v.field("use_clahe", c.use_clahe);
   v.field("gyro_aided_prediction", c.gyro_aided_prediction);
+  v.field("detect_half_resolution", c.detect_half_resolution);
 }
 
 template <class V>

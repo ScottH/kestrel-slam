@@ -611,10 +611,10 @@ void VoxelMap::reindex() {
     // A pruned leaf can be larger than one voxel: index its full-depth voxels.
     const double size = it.getSize();
     const int n = std::max(1, static_cast<int>(std::lround(size / res)));
-    const octomap::OcTreeKey k0 = tree_->coordToKey(
-        octomap::point3d(static_cast<float>(it.getX() - size / 2 + res / 2),
-                         static_cast<float>(it.getY() - size / 2 + res / 2),
-                         static_cast<float>(it.getZ() - size / 2 + res / 2)));
+    const octomap::OcTreeKey k0 =
+        tree_->coordToKey(octomap::point3d(static_cast<float>(it.getX() - size / 2 + res / 2),
+                                           static_cast<float>(it.getY() - size / 2 + res / 2),
+                                           static_cast<float>(it.getZ() - size / 2 + res / 2)));
     I.bound(k0[0], k0[0] + n - 1, k0[1], k0[1] + n - 1);
     if (it->getLogOdds() <= l_occ) continue;
     for (int i = 0; i < n; ++i) {
@@ -709,10 +709,9 @@ OccupancyGrid2D VoxelMap::projectGrid() const {
       if (value < 0) continue;
       const double size = it.getSize();
       const int n = std::max(1, static_cast<int>(std::lround(size / res)));
-      const octomap::OcTreeKey k0 =
-          tree_->coordToKey(octomap::point3d(static_cast<float>(it.getX() - size / 2 + res / 2),
-                                             static_cast<float>(it.getY() - size / 2 + res / 2),
-                                             static_cast<float>(it.getZ())));
+      const octomap::OcTreeKey k0 = tree_->coordToKey(octomap::point3d(
+          static_cast<float>(it.getX() - size / 2 + res / 2),
+          static_cast<float>(it.getY() - size / 2 + res / 2), static_cast<float>(it.getZ())));
       for (int ky = std::max<int>(k0[1], I.gy0); ky < std::min<int>(k0[1] + n, I.gy0 + I.gh);
            ++ky) {
         for (int kx = std::max<int>(k0[0], I.gx0); kx < std::min<int>(k0[0] + n, I.gx0 + I.gw);
@@ -732,9 +731,9 @@ OccupancyGrid2D VoxelMap::projectGrid() const {
       const int nx0 = I.kx0, ny0 = I.ky0, nw = I.kx1 - I.kx0 + 1, nh = I.ky1 - I.ky0 + 1;
       std::vector<int8_t> grown(static_cast<std::size_t>(nw) * nh, -1);
       for (int y = 0; y < I.gh; ++y) {
-        std::copy_n(I.cells.begin() + static_cast<std::ptrdiff_t>(y) * I.gw, I.gw,
-                    grown.begin() + static_cast<std::ptrdiff_t>(y + I.gy0 - ny0) * nw +
-                        (I.gx0 - nx0));
+        std::copy_n(
+            I.cells.begin() + static_cast<std::ptrdiff_t>(y) * I.gw, I.gw,
+            grown.begin() + static_cast<std::ptrdiff_t>(y + I.gy0 - ny0) * nw + (I.gx0 - nx0));
       }
       I.cells.swap(grown);
       I.gx0 = nx0, I.gy0 = ny0, I.gw = nw, I.gh = nh;

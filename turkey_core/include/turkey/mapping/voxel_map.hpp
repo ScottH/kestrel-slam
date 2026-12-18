@@ -189,7 +189,7 @@ class VoxelMap {
   std::unordered_map<int, gtsam::Pose3> next_poses_;
   int appeared_ = 0, disappeared_ = 0;
   std::size_t tree_bytes_ = 0;  ///< treeBytes(), refreshed at maintain() / load()
-  struct Index;  // see indexTouch()
+  struct Index;                 // see indexTouch()
   std::unique_ptr<Index> index_;
   bool indexing_ = true;  ///< false while apply() writes the map being rebuilt
 };

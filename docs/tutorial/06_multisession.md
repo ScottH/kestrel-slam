@@ -37,6 +37,11 @@ mapped space (dark, fast): an open roadmap item.
    identical views "agree" without being right?
 2. Start a session with `--start-frame 400` (mid-motion) and compare the time to relocalize.
 3. Relocalize with `mapping.fix_loaded_map: false` and compare the stored map before and after.
+4. Localization only: `tools/relocalization_report.py --localization-only --maps-from <an earlier
+   report>` runs the queries in the same maps with `mapping.localization_only: true`. Compare the
+   cross-session error and the *Loop closer [s]* column with mapping mode. Then also forbid loops
+   within the session (the `frozen() ||` case in `LoopCloser::detectLoop`'s filter): MH_04/05
+   lose most of their loops and their error grows. Where does a frozen map stop helping?
 
 ## Lessons
 

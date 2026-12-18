@@ -973,6 +973,7 @@ class TurkeyNode : public rclcpp::Node {
     if (out) {
       s.initialized = out->odometry.initialized;
       s.localized = out->localized;
+      s.localization_only = config_.mapping.localization_only && !config_.mapping.map_path.empty();
       s.keyframe = out->odometry.is_keyframe;
       s.reset = out->odometry.reset;
       s.standstill = out->odometry.standstill;

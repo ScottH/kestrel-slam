@@ -179,7 +179,8 @@ void LoopCloser::voxelLoop() {
       const auto r0 = Clock::now();
       stepVoxelRebuild();
       std::lock_guard<std::mutex> lock(state_mutex_);
-      voxel_idle_rebuild_ms_ += std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
+      voxel_idle_rebuild_ms_ +=
+          std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
     }
     {
       std::lock_guard<std::mutex> lock(voxel_mutex_);
@@ -922,9 +923,8 @@ void LoopCloser::maybeRebuildVoxels(double t, bool force) {
     } else if (!force && slicing) {
       voxels_->beginRebuild(poses);
       rebuild_started_ = std::chrono::steady_clock::now();
-      TLOG_INFO("voxel map: restarting the rebuild of " << voxels_->scans()
-                                                         << " scans (newer correction, " << dt
-                                                         << " m)");
+      TLOG_INFO("voxel map: restarting the rebuild of "
+                << voxels_->scans() << " scans (newer correction, " << dt << " m)");
       return;
     }
   }

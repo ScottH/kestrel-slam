@@ -3,6 +3,7 @@ std_msgs/Header header
 
 bool initialized          # the odometry has started
 bool localized            # map -> odom is valid (always without a loaded map; after relocalization)
+bool localization_only    # the loaded map is frozen: localizing in it, not extending it
 bool keyframe             # this frame became a keyframe
 bool reset                # the estimator restarted at this frame
 bool standstill           # IMU and image agree the body is still (pose held, ZUPT)

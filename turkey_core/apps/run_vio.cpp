@@ -467,8 +467,7 @@ int main(int argc, char** argv) {
         << ",\n  \"loops\": " << loops
         << ",\n  \"loop_closure_async\": " << (async_loops ? "true" : "false")
         << ",\n  \"pipelined\": " << (slam.pipelined() ? "true" : "false")
-        << ",\n  \"wall_s\": " << wall_s
-        << ",\n  \"loop_closer_s\": " << loop_closer_s
+        << ",\n  \"wall_s\": " << wall_s << ",\n  \"loop_closer_s\": " << loop_closer_s
         << ",\n  \"localization_only\": " << (config.mapping.localization_only ? "true" : "false")
         << ",\n  \"frame_ms_median\": " << percentile(frame_ms, 0.5)
         << ",\n  \"frame_ms_p95\": " << percentile(frame_ms, 0.95)

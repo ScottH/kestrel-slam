@@ -698,10 +698,10 @@ OccupancyGrid2D VoxelMap::projectGrid() const {
     I.kz_lo = kz_lo, I.kz_hi = kz_hi;
     const octomap::point3d bmin(static_cast<float>((I.kx0 - kKeyOffset) * res),
                                 static_cast<float>((I.ky0 - kKeyOffset) * res),
-                                static_cast<float>(zmin));
+                                static_cast<float>(zmin - res));
     const octomap::point3d bmax(static_cast<float>((I.kx1 + 1 - kKeyOffset) * res),
                                 static_cast<float>((I.ky1 + 1 - kKeyOffset) * res),
-                                static_cast<float>(zmax));
+                                static_cast<float>(zmax + res));
     for (auto it = tree_->begin_leafs_bbx(bmin, bmax), end = tree_->end_leafs_bbx(); it != end;
          ++it) {
       const double l = it->getLogOdds();
@@ -709,9 +709,14 @@ OccupancyGrid2D VoxelMap::projectGrid() const {
       if (value < 0) continue;
       const double size = it.getSize();
       const int n = std::max(1, static_cast<int>(std::lround(size / res)));
-      const octomap::OcTreeKey k0 = tree_->coordToKey(octomap::point3d(
-          static_cast<float>(it.getX() - size / 2 + res / 2),
-          static_cast<float>(it.getY() - size / 2 + res / 2), static_cast<float>(it.getZ())));
+      const octomap::OcTreeKey k0 =
+          tree_->coordToKey(octomap::point3d(static_cast<float>(it.getX() - size / 2 + res / 2),
+                                             static_cast<float>(it.getY() - size / 2 + res / 2),
+                                             static_cast<float>(it.getZ() - size / 2 + res / 2)));
+      // The band is the key range kz_lo..kz_hi, as in the incremental update below. Float box
+      // corners round a layer either way: the box is one voxel taller at each end, and this test
+      // drops what lies outside the band.
+      if (k0[2] + n - 1 < kz_lo || k0[2] > kz_hi) continue;
       for (int ky = std::max<int>(k0[1], I.gy0); ky < std::min<int>(k0[1] + n, I.gy0 + I.gh);
            ++ky) {
         for (int kx = std::max<int>(k0[0], I.gx0); kx < std::min<int>(k0[0] + n, I.gx0 + I.gw);

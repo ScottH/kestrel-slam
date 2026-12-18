@@ -153,7 +153,7 @@ std::vector<ChangeEvent> VoxelMap::integrate(double t, const gtsam::Pose3& T_map
   auto events = apply(t, T_map_cam, reduced, true);
   timing_.points = points_cam.size();
   const auto t1 = std::chrono::steady_clock::now();
-  if (++scans_since_maintenance_ >= 10) {
+  if (++scans_since_maintenance_ >= 50) {
     maintain();
     // Exploration state seen too rarely to confirm (a voxel crossed by one or two rays at the
     // edge of the view) would stay forever: after 30 s untouched it is dropped, and the voxel's
@@ -200,8 +200,12 @@ std::vector<cv::Point3f> VoxelMap::Scan::points() const {
 }
 
 void VoxelMap::maintain() {
-  tree_->updateInnerOccupancy();
+  // Pruning (8 equal leaves → 1) only saves memory, and it walks the whole tree: on the big office
+  // loop every 10 scans it was the largest integration stage (~1.2 s per call, 38 s of 310 scans).
+  // Inner-node occupancy is not refreshed here at all: every query reads leaves (search, grid,
+  // index), and save() refreshes it before writing.
   tree_->prune();
+  tree_bytes_ = tree_->memoryUsage();
   scans_since_maintenance_ = 0;
 #ifdef __GLIBC__
   // Each scan allocates and frees large temporary key sets (~285 k keys on EuRoC's machine
@@ -227,7 +231,9 @@ std::size_t VoxelMap::treeNodes() const {
 }
 
 std::size_t VoxelMap::treeBytes() const {
-  return tree_->memoryUsage();
+  // Cached at maintain(): OctoMap's memoryUsage() counts the leaves, a walk over the whole tree,
+  // and the map thread asks every ~2 s while holding the voxel lock.
+  return tree_bytes_;
 }
 
 std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam,
@@ -367,8 +373,8 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
   // with OctoMap's own clamped update, read the class it has now. A voxel that is new, or inside
   // a pruned block, goes through updateNode(), which creates / expands the nodes. (Three tree
   // walks per voxel before: classify, update, classify; ~166 k free voxels per scan.) Inner nodes
-  // are refreshed every few scans (maintain()), not here: all queries read leaves, and the
-  // refresh walks the whole tree, so per scan it grew with the map.
+  // are refreshed only before saving (save()): all queries read leaves, and the refresh walks
+  // the whole tree, so it grows with the map.
   const unsigned depth = tree_->getTreeDepth();
   auto leaf = [&](const octomap::OcTreeKey& key) -> octomap::OcTreeNode* {
     octomap::OcTreeNode* node = tree_->getRoot();
@@ -539,6 +545,18 @@ void VoxelMap::poseChange(const std::vector<std::pair<int, gtsam::Pose3>>& poses
     const auto it = now.find(s.id);
     if (it == now.end()) continue;
     const gtsam::Pose3 d = s.T_map_cam.between(it->second);
+    *translation = std::max(*translation, d.translation().norm());
+    *rotation = std::max(*rotation, gtsam::Rot3::Logmap(d.rotation()).norm());
+  }
+}
+
+void VoxelMap::rebuildTargetChange(const std::vector<std::pair<int, gtsam::Pose3>>& poses,
+                                   double* translation, double* rotation) const {
+  *translation = *rotation = 0.0;
+  for (const auto& [id, pose] : poses) {
+    const auto it = next_poses_.find(id);
+    if (it == next_poses_.end()) continue;
+    const gtsam::Pose3 d = it->second.between(pose);
     *translation = std::max(*translation, d.translation().norm());
     *rotation = std::max(*rotation, gtsam::Rot3::Logmap(d.rotation()).norm());
   }
@@ -771,7 +789,7 @@ OccupancyGrid2D VoxelMap::projectGrid() const {
 }
 
 void VoxelMap::save(const std::string& path) const {
-  tree_->updateInnerOccupancy();  // inner nodes are refreshed lazily (maintain())
+  tree_->updateInnerOccupancy();  // inner nodes are not kept up to date while mapping
   if (!tree_->write(path)) throw std::runtime_error("cannot write voxel map '" + path + "'");
 }
 
@@ -789,6 +807,7 @@ void VoxelMap::load(const std::string& path) {
   tree_->setClampingThresMin(config_.voxel_clamp_min);
   tree_->setClampingThresMax(config_.voxel_clamp_max);
   tracks_->map.clear();  // confirmed states come from the loaded occupancy on first touch
+  tree_bytes_ = tree_->memoryUsage();
   pending_.clear();
   scans_.clear();
   reindex();

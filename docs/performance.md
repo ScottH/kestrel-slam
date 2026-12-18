@@ -46,6 +46,10 @@ Laptop, office2 live unless noted. "Worker" is a frame's whole turn on the worke
 | 7 | #33 | map keyframes and voxel scans by motion, not time | Gemini config (`loop_closure.map_keyframe_*`, `mapping.voxel_min_*`) | datasets: map keyframes −49 %, wall time −33 %; voxel scans −38 %; office loop: map keyframes −13 %, voxel scans −32 %, voxel time 227 → 105 s | final ATE +7 %, 1 / 12 beyond tolerance; voxel precision ±0, completeness −1.2 pt |
 | 8 | #34 | incremental occupied-voxel index: the map thread's snapshot no longer walks the octree under the voxel lock | all | office loop: map publish 1.46 → 0.62 s (median), loop-closer work 448 → 359 s (rebuild-stage lock waits 196 → 102 s) | identical voxels, grid and floor (unit tests) |
 | 9 | #34 | local loop search once in the map: radius 5 m + view angle, a global query every 10th | Gemini config (`loop_closure.local_search_*`) | datasets: wall time −14 %; office loop: place recognition 84 → 18 s, loop-closer work 359 → 297 s, run 444 → 392 s | datasets: ATE identical, 0 / 12 beyond tolerance; office: 31 loops, end − start 0.021 m |
+| 10 | #36 | voxel map on its own thread (integration, its disparity, rebuild slices while idle) | live (threaded loop closer) | big office loop live-paced: loop-closure thread 297 → 111 s of work; run incl. catch-up 392 → 343 s | unchanged (replays keep one thread, byte-identical) |
+| 11 | #36 | a running voxel rebuild restarts when newer loop corrections make it stale | all | office: no second full rebuild after the walk; run 343 → 337 s | identical voxels (unit tests) |
+| 12 | #36 | prune every 50 scans, no inner-node refresh while mapping, tree size cached | all | office: integration 169 → 91 s (maintenance 38 → 12 s), map publish 821 → 104 ms; run 337 → 316 s; deterministic replay 429 → 392 s | identical map (inner nodes refreshed before saving) |
+| 13 | #36 | localization-only mode (`mapping.localization_only`) | option | EuRoC / TUM-VI query sessions: loop closer −34 %, wall time −23 % | pose error as in mapping mode on all 13 pairs |
 
 ### 0. The first profile (PR #27)
 
@@ -335,6 +339,85 @@ Big office loop (laptop, live-paced replay, Gemini config with #7):
 Adopted: the index everywhere; local search at 5 m in the Gemini config (the dataset configs keep
 the global search, the benchmark baseline). Still left in the rebuild stage: the rebuilds
 themselves, and waits on the remaining map-thread copies.
+
+### 10–13. Building the map in real time; localization only (PR #36)
+
+How long does it take to turn the biggest capture (big office loop, 279 s, 304 m, 8374 frames)
+into a finished map, on the laptop (Ryzen 7 3700U, 4 cores / 8 threads)? Two ways to replay it:
+
+* **deterministic** (every frame, loop closure inline, results identical to `run_vio`): the true
+  cost of all the work, one thing after another;
+* **live-paced** (`deterministic:=false`, as on the robot): the loop closer on its own thread;
+  the map is finished when its last keyframe is processed and the voxel map rebuilt at the final
+  poses. The goal is to be done when the walk is.
+
+Before (main after #34): deterministic **429 s**: front end + estimator 141 s, loop closer 243 s,
+of which the voxel map was two thirds (integration 75 s, rebuilds 89 s; three rebuilds of 181,
+237 and 309 scans as the loop corrections came in). Live-paced **392 s**: the loop closer needed
+297 s of work for 279 s of data and caught up 112 s after the walk.
+
+* **#10, a thread for the voxel map.** It needs only the keyframe's optimized pose from the loop
+  closer (theory ch. 10 §8.3). The loop-closure thread kept 111 s of work (describe, place
+  recognition, graph, persistence): far below real time. But integration per scan doubled
+  (240 → 500 ms) from CPU contention, and the voxel thread finished 64 s after the walk: a stale
+  sliced rebuild (started at a 0.24 m correction, 143 s long) had to finish before the 1.04 m
+  correction that arrived meanwhile could be rebuilt (27.6 s blocking).
+* **#11, restart stale rebuilds.** Now the newest correction restarts the running rebuild (five
+  restarts on this loop) instead of queueing behind it.
+* **#12, whole-tree walks.** The new per-stage timing (`node_stats.json: voxel_integration`)
+  showed maintenance as the largest stage: inner-node refresh + pruning every 10 scans, ~1.2 s per
+  call on this map. And the map statistics asked OctoMap for its memory use, which counts every
+  leaf, at every map publish, under the voxel lock: that, not serialization, was most of the map
+  thread's 800 ms per publish.
+
+Big office loop, live-paced, Foxglove on (laptop):
+
+| | run incl. catch-up | loop-closure thread | voxel integration (310 scans) | of it maintenance | map publish median | loops | end − start |
+|---|---|---|---|---|---|---|---|
+| before (#34) | 392 s | 297 s (all) | 95 s | — | 610 ms | 31 | 0.021 m |
+| + voxel thread (#10) | 343 s | 111 s | 156 s | 38 s | 805 ms | 33 | 0.032 m |
+| + restart stale rebuilds (#11) | 337 s | 110 s | 169 s | 38 s | 821 ms | 34 | 0.039 m |
+| **+ maintenance (#12)** | **316 s** | 115 s | **91 s** | **12 s** | **104 ms** | 31 | 0.048 m |
+
+Deterministic replay of the same bag: **429 → 392 s** (loop closer 243 → 208 s; same trajectory,
+same 28 loops).
+
+What is left of the 316 s: ~5 s start-up, the 279 s walk, 3 s until the node notices the end,
+and **~26 s finishing the voxel map**. The walk ends where it started, so the last loop
+corrections land in its final seconds, and every scan has to be re-integrated at the corrected
+poses once more (312 scans, ~85 ms each with the CPU to itself; the tree updates are
+single-threaded). Everything else keeps up with the walk. Next lever: rebuild in parallel by
+octree octant (separate trees per octant, transplanted at the swap), which would cut that tail
+to a few seconds and the background rebuild CPU with it.
+
+**#13, localization only** (`mapping.localization_only`, node parameter `localization_only`):
+the loaded map is frozen. Keyframes still relocalize and match the map's keyframes (the map's
+poses held fixed) and get odometry nodes in the graph; nothing is integrated into the voxel map,
+no persistence or map-point changes, and saving refuses. EuRoC / TUM-VI map → query pairs on
+gpubox (`tools/relocalization_report.py --localization-only --maps-from …`, the same maps):
+
+| | cross-session RMSE (13 pairs) | relocalization time | loop closer (sum) | wall time (sum) |
+|---|---|---|---|---|
+| mapping mode | 0.012–0.176 m | 1.1–34.3 s | 1101 s | 1662 s |
+| localization only, map matches only | MH_03 0.042 → 0.062 m, MH_04 0.176 → 0.195 m (27 → 2 loops) | identical | 428 s | 994 s |
+| **localization only + loops within the session** | **identical on every pair** | identical | **725 s (−34 %)** | **1275 s (−23 %)** |
+
+Matching only the map was 60 % cheaper but lost accuracy where the queries fly outside the
+mapped area (MH_03–05): there the frozen map offers nothing to match, so the odometry drifted.
+Loops within the session correct that drift and change nothing in the map, so they stay.
+
+The big office loop replayed live-paced in the saved `bigoffice2` map (4116 keyframes, two
+sessions), laptop, Foxglove on:
+
+| | run | relocalized | loop-closure thread | voxel thread | map matches + loops |
+|---|---|---|---|---|---|
+| mapping in the loaded map | 290 s | at once (133 inliers) | 166 s | ~160 s (disparity, integration, rebuilds) | 205 |
+| **localization only** | 289 s | at once (132 inliers) | **109 s (−34 %)** | **none** | 215 |
+
+Both keep up with the walk. The two modes' map-frame trajectories differ by 2.1 cm (median),
+28 cm (p95): mapping mode refines the map as it goes, localization holds it. Caveat of the
+replay, not of the mode: loading the map takes ~13 s, and the frames played meanwhile are
+dropped (410 in both runs), so these runs start 13 s into the bag.
 
 ## What did not help
 

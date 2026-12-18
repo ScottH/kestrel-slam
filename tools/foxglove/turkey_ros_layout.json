@@ -241,6 +241,10 @@
           "timestampMethod": "receiveTime"
         },
         {
+          "value": "/turkey/status.localization_only",
+          "timestampMethod": "receiveTime"
+        },
+        {
           "value": "/turkey/status.standstill",
           "timestampMethod": "receiveTime"
         },

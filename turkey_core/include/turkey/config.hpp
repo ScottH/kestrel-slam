@@ -259,6 +259,12 @@ struct LoopClosureConfig {
 
 /// Lifelong map management and the dense voxel map.
 struct MappingConfig {
+  /// Localization only (with a loaded map): the map is frozen. New keyframes are localized
+  /// against the map's keyframes (relocalization, then map-relative loop edges with the map's
+  /// poses held fixed) but never become part of it: no voxel integration, persistence updates,
+  /// map-point changes or rebuilds, and the map cannot be saved. (Loops within the session still
+  /// correct its drift where it leaves the map.) Without a loaded map this has no effect.
+  bool localization_only = false;
   // Dense voxel map (M8, theory ch. 10). Probabilities are OctoMap's defaults [Hornung13].
   bool voxel_enable = true;
   double voxel_size_m = 0.05;

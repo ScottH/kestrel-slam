@@ -259,6 +259,31 @@ On MH_04 (laptop) the worst frame went from **23.6 s to 2.1 s** and the frame p9
 the ~20–90 s a rebuild takes, the old (double-walled) map is what the planner sees. Submaps stay
 on the roadmap for what slicing cannot do: unloading distant parts of a very large site.
 
+### 8.3 A thread of its own, and stale rebuilds
+
+Live, the loop closer has its own thread, so the odometry never waits for it; but the voxel map
+was still part of its per-keyframe work, and on the big office loop that work (integration, the
+dense stereo it needs, rebuild slices) was two thirds of the loop closer. Integration needs
+nothing from place recognition except the keyframe's optimized pose, so it got a **thread of
+its own**: the loop closer decides which keyframes are due a scan (the motion gate) and queues
+them with their images; the voxel thread computes the disparity, integrates at the pose the
+graph has *then*, and spends its idle time on rebuild slices. Replays (`deterministic`) keep
+everything on one thread, so results stay byte-identical.
+
+Two lessons from that office loop:
+
+* **A rebuild can go stale before it finishes.** Loop corrections arrive in bursts while
+  walking a loop: a slice-by-slice rebuild started at the first one (0.24 m) took 143 s, during
+  which a 1.04 m correction arrived and had to wait, then forced a second full rebuild. Now a
+  running rebuild is compared with the latest poses at every check and **restarted** if they
+  moved beyond the rebuild thresholds: the scans it has not reached yet are integrated once, at
+  the right poses. At the end of a run a rebuild that is still current is just finished.
+* **Whole-tree walks hide in housekeeping.** Refreshing inner-node occupancy and pruning every
+  10 scans took ~1.2 s per call on that map, and the map statistics asked OctoMap for its memory
+  use (a count of every leaf) at every publish, under the voxel lock. Nothing reads inner nodes
+  while mapping (every query reads leaves), so they are refreshed only before saving, pruning
+  runs every 50 scans, and the size is cached. Integration per scan halved.
+
 ## 9. Occupancy versus TSDF
 
 | | Occupancy (log-odds) | TSDF (truncated signed distance) [Curless96, Newcombe11, Oleynikova17] |

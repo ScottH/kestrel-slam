@@ -161,6 +161,29 @@ TEST_F(KeyframeMapTest, SaveLoadIsBitExactAndSecondSessionRelocalizes) {
       EXPECT_LT((k.T_map_body.translation() - before.T_map_body.translation()).norm(), 1e-3);
     }
   }
+
+  // --- Session C: localization only. Same relocalization and map ← odom, but the map is frozen:
+  // it cannot be saved.
+  MappingConfig frozen = config_.mapping;
+  frozen.localization_only = true;
+  LoopCloser c(config_.loop_closure, rig_, makeFbowPlaceRecognizer(vocabulary_), frozen);
+  c.loadMap(loaded, /*fixed=*/true);
+  EXPECT_TRUE(c.frozen());
+  id = 0;
+  for (int p = 0; p < 3; ++p) {
+    for (int k = 0; k < 3; ++k) {
+      const gtsam::Pose3 offset(gtsam::Rot3::Ry(0.02 * k),
+                                gtsam::Point3(0.1 + 0.03 * k, 0.02, 0.1));
+      gtsam::Pose3 truth;
+      c.addKeyframe(keyframe(id, 100.0 + id * 0.5, p, offset, T_oB_world, &truth));
+      ++id;
+    }
+  }
+  ASSERT_TRUE(c.relocalized()) << "localization only: never relocalized";
+  const gtsam::Pose3 err_c = c.mapFromOdom().between(T_oB_world.inverse());
+  std::printf("[localization only] map ← odom error %.4f m\n", err_c.translation().norm());
+  EXPECT_LT(err_c.translation().norm(), 0.02);
+  EXPECT_THROW(c.exportMap("session C"), std::runtime_error);
 }
 
 TEST(KeyframeMap, RejectsUnknownFilesAndVersions) {

@@ -445,7 +445,7 @@ aliasing: repetitive corridors/aisles).
 - [x] `turkey_map_view`: a saved map in Foxglove without camera, bag or ROS (MCAP or WebSocket):
       voxels, grid, one coloured path per session, loop edges, map points by persistence
       (`tools/foxglove/turkey_map_layout.json`, docs/visualization.md)
-- [ ] **Localization-only mode** (`mapping.localization_only` / node parameter): the loaded map
+- [x] **Localization-only mode** (`mapping.localization_only` / node parameter): the loaded map
       is frozen. No new keyframes join the map or pose graph; no voxel integration, persistence
       updates or map-point changes; no ORB description beyond what relocalization and map-relative
       loop closures need. The pose comes from VIO + matches against the stored keyframes only.
@@ -453,6 +453,9 @@ aliasing: repetitive corridors/aisles).
       cannot be corrupted by a bad session. Measure relocalization rate, pose error vs. the
       mapping mode, and CPU on office loops / EuRoC pairs; `save_map` refuses (nothing changes).
       Foxglove: show the frozen map and the matched keyframes.
+      Done (PR #36): EuRoC / TUM-VI pairs give the same pose error as mapping mode with a third
+      less loop-closer work; loops within the session stay (drift outside the map);
+      `~/status.localization_only`, map matches as loop edges (docs/ros.md, performance.md).
 - [ ] Keyframe culling / map size management (maps are ~50–90 MB per sequence today, M7)
 - [ ] Relocalization agreement tolerance grows with the odometry between the two matches
       (now fixed 0.3 m / 3°), or relocalization uses the PCM clique from M5 (📖 HB p. 83, fn. 9)

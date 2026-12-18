@@ -23,6 +23,7 @@ Everything runs in Docker (`docker compose build` once).
 | ... laser in interleave mode | `docker compose run --rm slam laser_mode:=interleave` |
 | ... camera mounted on a robot | `docker compose run --rm slam mount_x:=0.25 mount_z:=0.9 mount_pitch:=-0.2` (or `publish_mount:=false` if the URDF publishes `base_link → camera_link`) |
 | ... relocalize in a saved map | `docker compose run --rm slam load_map:=/data/maps/warehouse.yml.gz` |
+| ... localize only (map frozen) | `docker compose run --rm slam load_map:=/data/maps/warehouse.yml.gz localization_only:=true` |
 | ... dark IR images | `docker compose run --rm slam ir_brightness:=100` (same exposure options as the capture tool, [capture guide §3](hardware/capture_guide.md)) |
 | Replay a bag | `docker compose run --rm slam --bag /data/bags/<name> config_file:=<yaml> foxglove:=true` |
 | All arguments | `docker compose run --rm slam --help` (or `--bag x --help`) |
@@ -114,11 +115,25 @@ numbers to weigh the two.
 
 | Service | Request → response | What |
 |---------|-------------------|------|
-| `~/save_map` | `path` (empty: `map_save_path`) → `success, message, saved_path` | keyframes, pose graph, persistence state, voxel map |
+| `~/save_map` | `path` (empty: `map_save_path`) → `success, message, saved_path` | keyframes, pose graph, persistence state, voxel map (refused in localization-only mode) |
 | `~/load_map` | `path` → `success, message` | starts a new session in that map; `map → odom` is published again after relocalization |
 | `~/reset` | `keep_map` → `success, message` | restarts the odometry; with `keep_map` the current map is kept and the robot relocalizes in it |
 
 Services run in the worker thread between two frames, so they never race the SLAM.
+
+### Localization only
+
+`localization_only:=true` (or `mapping.localization_only: true` in the config) with `load_map`
+freezes the loaded map: the robot localizes in it but never changes it. New keyframes still
+relocalize and match the map's keyframes (the map's poses held fixed), and loops within the
+session still correct the odometry's drift where it leaves the mapped area. There is no voxel
+integration, no persistence update and no map-point change, `~/save_map` refuses and
+`save_map_on_exit` is ignored. `~/status.localization_only` shows the mode.
+
+On the EuRoC / TUM-VI map → query pairs (`tools/relocalization_report.py --localization-only`)
+the pose error is the same as in mapping mode and the loop closer does a third less work
+(docs/performance.md §10–13). Use it when the map is good and should stay that way: a session in
+poor conditions cannot corrupt it, and the CPU is free for the rest of the robot.
 
 ### Frames
 
@@ -149,6 +164,7 @@ All parameters are listed with `--help`. The important ones:
 | `covariance_period_s` | 0.5 | recompute the odometry covariance this often (0: off, `/odom` reports unknown) |
 | `reliable_input` | `true` (`false` live) | reliable subscriptions for bags; best-effort accepts any driver QoS |
 | `load_map`, `map_save_path`, `save_map_on_exit` | | multi-session maps (M6) |
+| `localization_only` | `false` | with `load_map`: the map is frozen, see below |
 | `output_dir` | | on shutdown, write the same files as `run_vio` (trajectories, loops, grid) |
 | `start_player_service` | `/rosbag2_player/resume` in the bag launch, else empty | resume this paused bag player once it and every input topic are discovered |
 | `transient_local_input` | `true` in the bag launch, else `false` | replays: subscribe transient_local, so messages the player sent just before it matched the node still arrive (`config/replay_qos.yaml`) |

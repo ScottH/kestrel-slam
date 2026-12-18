@@ -64,6 +64,7 @@ LoopCloser::LoopCloser(const LoopClosureConfig& config, std::shared_ptr<const St
   isam_ = std::make_unique<gtsam::ISAM2>(params);
   if (!recognizer_) TLOG_WARN("loop closure: no vocabulary — loop detection disabled");
   if (!config_.synchronous) worker_ = std::thread([this] { workerLoop(); });
+  if (!config_.synchronous && voxels_) voxel_worker_ = std::thread([this] { voxelLoop(); });
 }
 
 LoopCloser::~LoopCloser() {
@@ -72,7 +73,13 @@ LoopCloser::~LoopCloser() {
     stop_ = true;
   }
   queue_cv_.notify_all();
-  if (worker_.joinable()) worker_.join();
+  if (worker_.joinable()) worker_.join();  // first: it feeds the voxel thread
+  {
+    std::lock_guard<std::mutex> lock(voxel_queue_mutex_);
+    voxel_stop_ = true;
+  }
+  voxel_cv_.notify_all();
+  if (voxel_worker_.joinable()) voxel_worker_.join();
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -116,8 +123,73 @@ void LoopCloser::workerLoop() {
 
 void LoopCloser::waitUntilIdle() {
   if (config_.synchronous) return;
-  std::unique_lock<std::mutex> lock(queue_mutex_);
-  idle_cv_.wait(lock, [this] { return queue_.empty() && !busy_; });
+  {
+    std::unique_lock<std::mutex> lock(queue_mutex_);
+    idle_cv_.wait(lock, [this] { return queue_.empty() && !busy_; });
+  }
+  // Then every queued scan integrated (a sliced rebuild may still be running: it does not hold
+  // anything up, and finalizeVoxels() finishes it).
+  std::unique_lock<std::mutex> lock(voxel_queue_mutex_);
+  voxel_idle_cv_.wait(lock, [this] { return voxel_queue_.empty() && !voxel_busy_; });
+}
+
+void LoopCloser::voxelLoop() {
+  bool rebuilding = false;
+  for (;;) {
+    std::optional<VoxelJob> job;
+    {
+      std::unique_lock<std::mutex> lock(voxel_queue_mutex_);
+      // Nothing to integrate: advance a sliced rebuild, one scan at a time, or sleep.
+      if (!rebuilding) {
+        voxel_cv_.wait(lock, [this] { return voxel_stop_ || !voxel_queue_.empty(); });
+      }
+      if (voxel_stop_ && voxel_queue_.empty()) return;
+      if (!voxel_queue_.empty()) {
+        job = std::move(voxel_queue_.front());
+        voxel_queue_.pop_front();
+        voxel_busy_ = true;  // (rebuild steps while idle do not count: nothing waits for them)
+      }
+    }
+    using Clock = std::chrono::steady_clock;
+    if (job) {
+      KeyframeTiming timing;
+      timing.t = job->t;
+      timing.id = job->id;
+      const auto t0 = Clock::now();
+      cv::Mat disparity;
+      bool computed = false;
+      integrateScan(job->id, job->t, [&]() {
+        if (!computed) {
+          const auto d0 = Clock::now();
+          disparity = observer_->disparity(job->left, job->right);
+          timing.disparity = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
+          computed = true;
+        }
+        return disparity;
+      });
+      timing.voxels =
+          std::chrono::duration<double, std::milli>(Clock::now() - t0).count() - timing.disparity;
+      const auto r0 = Clock::now();
+      stepVoxelRebuild();  // as inline: rebuild progress at least one scan per integrated scan
+      timing.rebuild = std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      voxel_timings_[job->id] = timing;
+    } else {
+      const auto r0 = Clock::now();
+      stepVoxelRebuild();
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      voxel_idle_rebuild_ms_ += std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
+    }
+    {
+      std::lock_guard<std::mutex> lock(voxel_mutex_);
+      rebuilding = voxels_->rebuilding();
+    }
+    {
+      std::lock_guard<std::mutex> lock(voxel_queue_mutex_);
+      voxel_busy_ = false;
+    }
+    voxel_idle_cv_.notify_all();
+  }
 }
 
 gtsam::Pose3 LoopCloser::mapFromOdom() const {
@@ -218,6 +290,7 @@ void LoopCloser::loadMap(const KeyframeMap& map, bool fixed) {
 }
 
 KeyframeMap LoopCloser::exportMap(const std::string& session_name) const {
+  if (frozen()) throw std::runtime_error("localization only: the map is frozen, nothing to save");
   KeyframeMap map;
   map.sessions = loaded_.sessions;
   map.vocabulary = loaded_.vocabulary;
@@ -670,7 +743,20 @@ void LoopCloser::optimize(int iterations) {
 
 std::vector<LoopCloser::KeyframeTiming> LoopCloser::keyframeTimings() const {
   std::lock_guard<std::mutex> lock(state_mutex_);
-  return timings_;
+  std::vector<KeyframeTiming> out = timings_;
+  for (auto& kt : out) {  // the voxel thread's share (threaded mode)
+    const auto v = voxel_timings_.find(kt.id);
+    if (v == voxel_timings_.end()) continue;
+    kt.disparity += v->second.disparity;
+    kt.voxels += v->second.voxels;
+    kt.rebuild += v->second.rebuild;
+  }
+  return out;
+}
+
+double LoopCloser::voxelIdleRebuildSeconds() const {
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  return voxel_idle_rebuild_ms_ / 1000.0;
 }
 
 void LoopCloser::process(KeyframeInput kf) {
@@ -686,6 +772,7 @@ void LoopCloser::process(KeyframeInput kf) {
   KeyframeTiming timing;
   timing.t = kf.t;
   const int id = id_offset_ + kf.id;
+  timing.id = id;
   Record record{id, session_, kf.t, kf.T_odom_body, describe(kf.left, kf.right), PointStates{}};
   record.odometry_span = kf.odometry_span;
   timing.describe = lap();
@@ -722,11 +809,24 @@ void LoopCloser::process(KeyframeInput kf) {
   };
   updatePersistence(id, kf.left, lazy);
   timing.persistence = lap() - timing.disparity;  // whichever stage asks first pays for it
-  const double disparity_before_voxels = timing.disparity;
-  updateVoxels(id, lazy);
-  timing.voxels = lap() - (timing.disparity - disparity_before_voxels);
-  stepVoxelRebuild();
-  timing.rebuild = lap();
+  const bool scan_due = voxels_ && inGraph() && !frozen() && voxelScanDue(kf.t, kf.T_odom_body);
+  if (voxel_worker_.joinable()) {
+    // Threaded: the voxel thread integrates it (and computes its own disparity).
+    if (scan_due) {
+      {
+        std::lock_guard<std::mutex> lock(voxel_queue_mutex_);
+        voxel_queue_.push_back({id, kf.t, kf.left, kf.right});
+      }
+      voxel_cv_.notify_one();
+    }
+    lap();
+  } else {
+    const double disparity_before_voxels = timing.disparity;
+    if (scan_due) integrateScan(id, kf.t, lazy);
+    timing.voxels = lap() - (timing.disparity - disparity_before_voxels);
+    stepVoxelRebuild();
+    timing.rebuild = lap();
+  }
   refreshMapPoints(kf.t);
   countPoints();
   timing.map_points = lap();
@@ -739,24 +839,26 @@ void LoopCloser::process(KeyframeInput kf) {
 // Dense voxel map (M8)
 // ------------------------------------------------------------------------------------------------
 
-void LoopCloser::updateVoxels(int id, const std::function<cv::Mat()>& disparity) {
-  if (!voxels_ || !inGraph()) return;  // in a loaded map: only once relocalized
-  const Record& q = records_.at(id);
-  const double dt = q.t - last_voxel_t_;
-  if (dt < mapping_.voxel_period_s) return;
+bool LoopCloser::voxelScanDue(double t, const gtsam::Pose3& T_odom_body) {
+  const double dt = t - last_voxel_t_;
+  if (dt < mapping_.voxel_period_s) return false;
   // By motion: a scan from (nearly) the same viewpoint adds little but costs a full integration.
   const bool by_motion = mapping_.voxel_min_distance_m > 0 || mapping_.voxel_min_angle_deg > 0;
   if (by_motion && last_voxel_pose_ && dt < mapping_.voxel_max_interval_s - 1e-6) {
-    const gtsam::Pose3 delta = last_voxel_pose_->between(q.T_odom_body);
+    const gtsam::Pose3 delta = last_voxel_pose_->between(T_odom_body);
     const bool moved =
         (mapping_.voxel_min_distance_m > 0 &&
          delta.translation().norm() >= mapping_.voxel_min_distance_m) ||
         (mapping_.voxel_min_angle_deg > 0 &&
          delta.rotation().axisAngle().second >= mapping_.voxel_min_angle_deg * M_PI / 180.0);
-    if (!moved) return;
+    if (!moved) return false;
   }
-  last_voxel_t_ = q.t;
-  last_voxel_pose_ = q.T_odom_body;
+  last_voxel_t_ = t;
+  last_voxel_pose_ = T_odom_body;
+  return true;
+}
+
+void LoopCloser::integrateScan(int id, double t, const std::function<cv::Mat()>& disparity) {
   gtsam::Pose3 T_map_body;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
@@ -767,21 +869,21 @@ void LoopCloser::updateVoxels(int id, const std::function<cv::Mat()>& disparity)
   const auto cloud = VoxelMap::cloudFromDisparity(d, *rig_, mapping_.voxel_depth_step);
   {
     std::lock_guard<std::mutex> lock(voxel_mutex_);
-    const auto events =
-        voxels_->integrate(q.t, T_map_body * rig_->bodyToRectifiedLeft(), cloud, id);
+    const auto events = voxels_->integrate(t, T_map_body * rig_->bodyToRectifiedLeft(), cloud, id);
     events_.insert(events_.end(), events.begin(), events.end());
     integration_ms_.push_back(voxels_->lastIntegrationMs());
   }
-  maybeRebuildVoxels(q.t, false);
+  maybeRebuildVoxels(t, false);
 }
 
 void LoopCloser::maybeRebuildVoxels(double t, bool force) {
-  if (!voxels_ || (!force && t - last_rebuild_check_t_ < 5.0)) return;
-  if (!force) {
-    std::lock_guard<std::mutex> lock(voxel_mutex_);
-    if (voxels_->rebuilding()) return;  // one at a time; the next check sees the new poses
+  if (!voxels_ || frozen()) return;
+  {
+    std::lock_guard<std::mutex> lock(voxel_mutex_);  // (finalizeVoxels() may call from outside)
+    if (!force && t - last_rebuild_check_t_ < 5.0) return;
+    if (!force && voxels_->rebuilding()) return;  // one at a time; the next check sees new poses
+    last_rebuild_check_t_ = t;
   }
-  last_rebuild_check_t_ = t;
   std::vector<std::pair<int, gtsam::Pose3>> poses;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
@@ -789,16 +891,37 @@ void LoopCloser::maybeRebuildVoxels(double t, bool force) {
       poses.emplace_back(id, pose * rig_->bodyToRectifiedLeft());
   }
   std::lock_guard<std::mutex> lock(voxel_mutex_);
+  const double max_t = mapping_.voxel_rebuild_translation_m;
+  const double max_r = mapping_.voxel_rebuild_rotation_deg * M_PI / 180.0;
+  const bool slicing = mapping_.voxel_rebuild_scans_per_keyframe > 0;
   double dt = 0, dr = 0;
-  voxels_->poseChange(poses, &dt, &dr);
-  if (dt < mapping_.voxel_rebuild_translation_m &&
-      dr < mapping_.voxel_rebuild_rotation_deg * M_PI / 180.0) {
-    return;
+  bool stale = false;
+  if (voxels_->rebuilding()) {
+    // A sliced rebuild is running. Still at the current poses: let it continue (or, at the end
+    // of a run, finish its remaining scans now). A newer loop correction moved them on: restart
+    // at the new poses rather than finish a map that would need rebuilding again.
+    voxels_->rebuildTargetChange(poses, &dt, &dr);
+    stale = dt >= max_t || dr >= max_r;
+    if (!stale && !force) return;
+    if (!stale) {
+      voxels_->rebuildStep(std::numeric_limits<int>::max());
+      ++rebuilds_;
+      TLOG_INFO("voxel map rebuilt (" << voxels_->scans() << " scans), finished at the end");
+    } else if (!force && slicing) {
+      voxels_->beginRebuild(poses);
+      rebuild_started_ = std::chrono::steady_clock::now();
+      TLOG_INFO("voxel map: restarting the rebuild of " << voxels_->scans()
+                                                         << " scans (newer correction, " << dt
+                                                         << " m)");
+      return;
+    }
   }
+  voxels_->poseChange(poses, &dt, &dr);
+  if (!stale && dt < max_t && dr < max_r) return;
   // Loop corrections moved keyframes since they were integrated: walls would double. Re-integrate
   // every scan at its corrected pose (theory ch. 10 §8): sliced over the next keyframes
   // (stepVoxelRebuild), or at once at the end of a run / when slicing is off.
-  if (!force && mapping_.voxel_rebuild_scans_per_keyframe > 0) {
+  if (!force && slicing) {
     voxels_->beginRebuild(poses);
     rebuild_started_ = std::chrono::steady_clock::now();
     TLOG_INFO("voxel map: rebuilding "
@@ -876,6 +999,7 @@ void LoopCloser::refreshMapPoints(double t) {
   for (const auto& [id, r] : records_) {
     const auto pose = optimized_.find(id);
     if (pose == optimized_.end() || r.stale) continue;
+    if (frozen() && r.session == session_) continue;  // the frozen map only
     const gtsam::Pose3 T_map_cam = pose->second * T_B_C;
     for (std::size_t j = 0; j < r.features.points.size(); j += 2) {  // every 2nd: plenty to see
       const auto& p = r.features.points[j];
@@ -936,7 +1060,8 @@ void LoopCloser::detectLoop(const Record& record, int previous_id) {
       record.features.descriptors, 1, [this, recent_cut, relocalizing, &local](int other) {
         if (local && !local->count(other)) return true;
         const Record& r = records_.at(other);
-        return r.session == session_ && (relocalizing || r.t > recent_cut);
+        // Localization only: matches against the map's keyframes, never the session's own.
+        return r.session == session_ && (frozen() || relocalizing || r.t > recent_cut);
       });
   const double neighbour = recognizer_->score(id, previous_id);
   if (candidates.empty() || neighbour < 0.01) {
@@ -1013,7 +1138,7 @@ void LoopCloser::detectLoop(const Record& record, int previous_id) {
 
 void LoopCloser::updatePersistence(int id, const cv::Mat& left,
                                    const std::function<cv::Mat()>& disparity_of) {
-  if (!mapping_.persistence_enable || !inGraph()) return;
+  if (!mapping_.persistence_enable || !inGraph() || frozen()) return;
   Record& q = records_.at(id);
   // A pose error looks exactly like a changed world: only observe shortly after the pose was
   // verified against the map (theory ch. 09 §8).

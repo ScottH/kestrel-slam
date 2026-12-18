@@ -456,6 +456,10 @@ int main(int argc, char** argv) {
         rss_samples.begin() + static_cast<std::ptrdiff_t>(rss_samples.size() / 2),
         rss_samples.end());
     const double rss_growth_mb_per_min = slope(late) * 60.0;
+    double loop_closer_s = 0.0;  // the loop closer's work, all keyframes (inline or threaded)
+    if (const auto* lc = slam.loopCloser()) {
+      for (const auto& kt : lc->keyframeTimings()) loop_closer_s += kt.total / 1000.0;
+    }
     std::ofstream(out_dir / "run_stats.json")
         << "{\n  \"frames\": " << n << ",\n  \"keyframes\": " << keyframes
         << ",\n  \"map_keyframes\": " << keyframes - slam.skippedKeyframes()
@@ -464,6 +468,8 @@ int main(int argc, char** argv) {
         << ",\n  \"loop_closure_async\": " << (async_loops ? "true" : "false")
         << ",\n  \"pipelined\": " << (slam.pipelined() ? "true" : "false")
         << ",\n  \"wall_s\": " << wall_s
+        << ",\n  \"loop_closer_s\": " << loop_closer_s
+        << ",\n  \"localization_only\": " << (config.mapping.localization_only ? "true" : "false")
         << ",\n  \"frame_ms_median\": " << percentile(frame_ms, 0.5)
         << ",\n  \"frame_ms_p95\": " << percentile(frame_ms, 0.95)
         << ",\n  \"frame_ms_p99\": " << percentile(frame_ms, 0.99)

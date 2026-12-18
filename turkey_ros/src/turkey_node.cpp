@@ -179,6 +179,7 @@ class TurkeyNode : public rclcpp::Node {
     imu_wait_s_ = declare_parameter<double>("imu_wait_s", -1.0);  // < 0: 0.02 replay, 0 live
     map_period_s_ = declare_parameter<double>("map_period_s", 2.0);
     load_map_ = declare_parameter<std::string>("load_map", "");
+    localization_only_ = declare_parameter<bool>("localization_only", false);
     default_map_ = declare_parameter<std::string>("map_save_path", "/data/maps/turkey_map.yml.gz");
     save_map_on_exit_ = declare_parameter<bool>("save_map_on_exit", false);
     output_dir_ = declare_parameter<std::string>("output_dir", "");
@@ -204,6 +205,7 @@ class TurkeyNode : public rclcpp::Node {
     if (deterministic_) max_queue_ = 0;
     if (imu_wait_s_ < 0.0) imu_wait_s_ = deterministic_ ? 0.02 : 0.0;
     if (!load_map_.empty()) config_.mapping.map_path = load_map_;
+    if (localization_only_) config_.mapping.localization_only = true;
     gyro_variance_ =
         config_.imu.gyro_noise_density * config_.imu.gyro_noise_density * config_.imu.rate_hz;
   }
@@ -315,7 +317,10 @@ class TurkeyNode : public rclcpp::Node {
                                                             ResetMap::Response::SharedPtr res) {
       runInWorker(
           [this, req] {
-            if (req->keep_map && slam_) {
+            if (req->keep_map && slam_ && config_.mapping.localization_only &&
+                !config_.mapping.map_path.empty()) {
+              // Localization only: the map is frozen; the new session relocalizes in it again.
+            } else if (req->keep_map && slam_) {
               // Keep the map: save it and start a new session in it (relocalization
               // re-attaches the new odometry to the map).
               const auto path = (fs::temp_directory_path() / "turkey_reset.yml.gz").string();
@@ -1063,9 +1068,12 @@ class TurkeyNode : public rclcpp::Node {
     // closure in replays, publishing) per processed frame. With estimator.pipelined it is less
     // than the stage times added up; live, it must stay under the frame period.
     const double busy_per_frame = rows.empty() ? 0.0 : worker_busy_ms_ / rows.size();
+    const auto* lc = slam_->loopCloser();
+    const double idle_rebuild_s = lc ? lc->voxelIdleRebuildSeconds() : 0.0;
     return "{\n    \"frames\": " + std::to_string(rows.size()) +
            ", \"keyframes\": " + std::to_string(kfs.size()) +
            ", \"worker_busy_per_frame\": " + std::to_string(busy_per_frame) +
+           ", \"voxel_idle_rebuild_s\": " + std::to_string(idle_rebuild_s) +
            ",\n    \"frame\": " + turkey_ros::spreadJson(frame, "    ") +
            ",\n    \"loop_closer_keyframe\": " + turkey_ros::spreadJson(loop, "    ") +
            ",\n    \"map_thread\": " +
@@ -1146,7 +1154,10 @@ class TurkeyNode : public rclcpp::Node {
           << ",\n    \"T_imu_right\": " << matrix(cam.T_imu_right) << "}\n}\n";
       TLOG_INFO("results written to " << output_dir_);
     }
-    if (save_map_on_exit_) {
+    if (save_map_on_exit_ && config_.mapping.localization_only &&
+        !config_.mapping.map_path.empty()) {
+      TLOG_WARN("localization only: the map is frozen, not saved on exit");
+    } else if (save_map_on_exit_) {
       try {
         if (const auto d = fs::path(default_map_).parent_path(); !d.empty()) {
           fs::create_directories(d);
@@ -1290,7 +1301,7 @@ class TurkeyNode : public rclcpp::Node {
       right_info_topic_, imu_topic_, mask_topic_, metadata_topic_, laser_key_, map_frame_,
       odom_frame_, base_frame_, odom_source_, load_map_, default_map_, output_dir_;
   bool reliable_ = true, transient_local_ = false, deterministic_ = false,
-       save_map_on_exit_ = false;
+       save_map_on_exit_ = false, localization_only_ = false;
   int max_queue_ = 10;
   double map_period_s_ = 2.0, exit_after_idle_s_ = 0.0, imu_wait_s_ = 0.02;
   turkey::Config config_;

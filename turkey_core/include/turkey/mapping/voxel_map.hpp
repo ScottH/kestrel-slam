@@ -103,6 +103,10 @@ class VoxelMap {
   void beginRebuild(const std::vector<std::pair<int, gtsam::Pose3>>& poses);
   bool rebuildStep(int max_scans);
   bool rebuilding() const { return next_ != nullptr; }
+  /// During a sliced rebuild: how far `poses` are from the poses it is rebuilding at (largest
+  /// translation [m] and rotation [rad]); a newer loop correction may have made it stale.
+  void rebuildTargetChange(const std::vector<std::pair<int, gtsam::Pose3>>& poses,
+                           double* translation, double* rotation) const;
   /// Largest change between the poses a scan was integrated with and `poses` [m, rad].
   void poseChange(const std::vector<std::pair<int, gtsam::Pose3>>& poses, double* translation,
                   double* rotation) const;

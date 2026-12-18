@@ -44,11 +44,23 @@ from map_coverage import first_covered  # noqa: E402
 MAX_DIFF = 0.01
 
 
-def run(seq, out_dir, extra):
+def run(seq, out_dir, extra, overrides=None):
     out_dir.mkdir(parents=True, exist_ok=True)
-    # rr.config_for: the sequence's config, or a copy with the --set overrides (rr.OVERRIDES)
+    # rr.config_for: the sequence's config, or a copy with the --set overrides (rr.OVERRIDES);
+    # `overrides` adds more for this run only (--localization-only: the query runs).
+    config = rr.config_for(seq, out_dir)
+    if overrides:
+        cfg = yaml.safe_load(pathlib.Path(config).read_text())
+        for dotted, value in overrides.items():
+            node = cfg
+            *parents, leaf = dotted.split('.')
+            for k in parents:
+                node = node.setdefault(k, {})
+            node[leaf] = value
+        config = out_dir.parent / f'{out_dir.name}.query.yaml'
+        config.write_text(yaml.safe_dump(cfg))
     cmd = [rr.RUN_VIO, str(rr.DATA / 'datasets' / seq['dataset']),
-           str(rr.config_for(seq, out_dir)),
+           str(config),
            str(out_dir), *seq.get('options', []), *extra]
     with open(out_dir / 'run.log', 'w') as log:
         return subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode
@@ -89,7 +101,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--pairs', nargs='*', help='MAP:QUERY registry names (default: all)')
     parser.add_argument('--jobs', type=int, default=1, help='runs at a time')
+    parser.add_argument('--set', nargs='*', default=[], metavar='KEY=VALUE',
+                        help='config overrides for every run, e.g. loop_closure.min_inliers=30')
+    parser.add_argument('--localization-only', action='store_true',
+                        help='query runs in localization-only mode (mapping.localization_only)')
+    parser.add_argument('--maps-from', type=pathlib.Path,
+                        help='reuse the maps of an earlier report (its folder) instead of building')
     args = parser.parse_args()
+    for kv in args.set:
+        key, value = kv.split('=', 1)
+        rr.OVERRIDES[key] = yaml.safe_load(value)
+    query_overrides = {'mapping.localization_only': True} if args.localization_only else None
 
     registry = yaml.safe_load((rr.REPO / 'tools' / 'benchmarks.yaml').read_text())
     by_name = {s['name']: s for s in registry['sequences']}
@@ -105,15 +127,20 @@ def main() -> int:
     # Runs in two parallel waves: every map first, then every query (each needs its map).
     pairs = [p for p in pairs if available(p[0]) and available(p[1])]
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        list(pool.map(lambda m: run(by_name[m], root / 'maps' / m,
-                                    ['--save-map', str(root / 'maps' / m / 'map.yml.gz')]),
-                      sorted({p[0] for p in pairs})))
+        if args.maps_from:
+            for m in sorted({p[0] for p in pairs}):
+                (root / 'maps').mkdir(parents=True, exist_ok=True)
+                (root / 'maps' / m).symlink_to((args.maps_from / 'maps' / m).resolve())
+        else:
+            list(pool.map(lambda m: run(by_name[m], root / 'maps' / m,
+                                        ['--save-map', str(root / 'maps' / m / 'map.yml.gz')]),
+                          sorted({p[0] for p in pairs})))
 
         def query(p):
             m, q, opts = p
             tag = ('_from' + opts[1]) if opts[:1] == ['--start-frame'] else ''
             run(by_name[q], root / f'{m}__{q}{tag}',
-                ['--load-map', str(root / 'maps' / m / 'map.yml.gz'), *opts])
+                ['--load-map', str(root / 'maps' / m / 'map.yml.gz'), *opts], query_overrides)
         list(pool.map(query, pairs))
 
     rows, maps = [], {}
@@ -140,6 +167,8 @@ def main() -> int:
             own = rr.evaluate(query_dir, 'keyframes_map.tum')
             row['ate_own_m'] = own['ate_rmse_m'] if own else None
         row['loops'] = stats.get('loops')
+        row['wall_s'] = stats.get('wall_s')
+        row['loop_closer_s'] = stats.get('loop_closer_s')
         rows.append(row)
         c = row.get('consistency') or {}
         print(f"  relocalized after {reloc:.1f} s, consistency {c.get('rmse_m')}", file=sys.stderr,
@@ -150,11 +179,12 @@ def main() -> int:
 
     lines = [f'# Turkey relocalization report — {now:%Y-%m-%d %H:%M}', '',
              f'Commit `{commit}`. Map built from the first sequence (`run_vio --save-map`), '
-             'held fixed; the second relocalizes in it (`--load-map`).', '',
+             'held fixed; the second relocalizes in it (`--load-map`)'
+             + (', **localization only** (frozen map).' if args.localization_only else '.'), '',
              '| Map | Query | First mapped view [s] | Relocalized after [s] | after first view [s] | '
              'Cross-session RMSE [m] | max [m] | rot RMSE [°] | Query ATE own [m] | Loops | '
-             'Map file [MB] |',
-             '|---|---|---|---|---|---|---|---|---|---|---|']
+             'Map file [MB] | Wall [s] | Loop closer [s] |',
+             '|---|---|---|---|---|---|---|---|---|---|---|---|---|']
     for r in rows:
         c = r.get('consistency') or {}
         reloc = r['relocalized_after_s']
@@ -164,7 +194,8 @@ def main() -> int:
                      f"{f(reloc, '{:.1f}') if reloc is not None and reloc >= 0 else '**never**'} | "
                      f"{f(delay, '{:.1f}')} | "
                      f"{f(c.get('rmse_m'))} | {f(c.get('max_m'))} | {f(c.get('rot_rmse_deg'), '{:.2f}')} | "
-                     f"{f(r.get('ate_own_m'))} | {r.get('loops')} | {f(r.get('map_file_mb'), '{:.0f}')} |")
+                     f"{f(r.get('ate_own_m'))} | {r.get('loops')} | {f(r.get('map_file_mb'), '{:.0f}')} | "
+                     f"{f(r.get('wall_s'), '{:.0f}')} | {f(r.get('loop_closer_s'), '{:.0f}')} |")
     lines += ['', '*First mapped view*: from ground truth, when the query first comes within 1.5 m '
               'and 30° of a map keyframe (tools/map_coverage.py); relocalization cannot happen '
               'earlier. *after first view*: the relocalizer delay itself.',

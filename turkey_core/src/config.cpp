@@ -301,6 +301,7 @@ void visit(V& v, LoopClosureConfig& c) {
 
 template <class V>
 void visit(V& v, MappingConfig& c) {
+  v.field("localization_only", c.localization_only);
   v.field("voxel_size_m", c.voxel_size_m);
   v.field("max_integration_range_m", c.max_integration_range_m);
   v.field("grid_min_height_m", c.grid_min_height_m);

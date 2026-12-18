@@ -46,6 +46,8 @@ NODE_ARGUMENTS = [
      '/odom then reports it as unknown).', float),
     ('map_period_s', '2.0', 'Publish map, voxels, grid and graph at most this often.', float),
     ('load_map', '', 'Map to load at start-up (relocalize in it).', str),
+    ('localization_only', 'false', 'With load_map: the map is frozen; the robot only localizes in it '
+     '(no map updates, save_map refuses).', bool),
     ('map_save_path', '/data/maps/turkey_map.yml.gz', 'Default path for ~/save_map.', str),
     ('save_map_on_exit', 'false', 'Save the map to map_save_path on shutdown.', bool),
     ('output_dir', '', "Write run_vio's result files here on shutdown (estimate.tum, ...).", str),

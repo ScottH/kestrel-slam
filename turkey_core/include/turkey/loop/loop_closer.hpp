@@ -65,6 +65,7 @@
 #include <opencv2/core.hpp>
 #include <optional>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -136,11 +137,17 @@ class LoopCloser {
   /// stereo shared by persistence and the voxel map) is not included in those two.
   struct KeyframeTiming {
     double t = 0.0;  ///< keyframe time
+    int id = -1;     ///< keyframe id
+    /// With the loop closer on its own thread, the voxel map has one too (theory ch. 10 §8.3):
+    /// `disparity`, `voxels` and `rebuild` of a keyframe were then spent there, in parallel, and
+    /// `total` is the loop-closure thread's own time only.
     double describe = 0, graph = 0, detect = 0, disparity = 0, persistence = 0, voxels = 0,
            rebuild = 0, map_points = 0, total = 0;
   };
   /// One entry per processed keyframe (profiling, M10).
   std::vector<KeyframeTiming> keyframeTimings() const;
+  /// Sliced-rebuild time the voxel thread spent while it had no scan to integrate [s].
+  double voxelIdleRebuildSeconds() const;
   /// Optimized keyframe poses in the map frame: (keyframe id, time, pose). By default only the
   /// current session's keyframes (those already in the graph).
   std::vector<std::tuple<int, double, gtsam::Pose3>> keyframePoses(bool include_map = false) const;
@@ -154,6 +161,8 @@ class LoopCloser {
   /// session if it is in the graph (always without a loaded map; after relocalization with one).
   KeyframeMap exportMap(const std::string& session_name) const;
   bool hasMap() const { return map_loaded_; }
+  /// Localization only (MappingConfig::localization_only) in a loaded map: the map is frozen.
+  bool frozen() const { return map_loaded_ && mapping_.localization_only; }
   /// True when map ← odom is valid: always without a loaded map, after relocalization with one.
   bool relocalized() const;
   /// Sensor time at which the session relocalized (negative if it has not).
@@ -241,9 +250,15 @@ class LoopCloser {
   /// search (off, not yet in the map, or every local_search_global_every-th query).
   std::optional<std::unordered_set<int>> localCandidates(int id);
   int queries_since_global_ = 0;
-  /// `disparity()` computes Q's dense disparity on first use (shared with updateVoxels()).
+  /// `disparity()` computes Q's dense disparity on first use (shared with integrateScan()).
   void updatePersistence(int id, const cv::Mat& left, const std::function<cv::Mat()>& disparity);
-  void updateVoxels(int id, const std::function<cv::Mat()>& disparity);
+  /// Voxel integration is due for this keyframe (period / motion gate; updates its state).
+  bool voxelScanDue(double t, const gtsam::Pose3& T_odom_body);
+  /// Integrates keyframe `id`'s scan at its current optimized pose.
+  void integrateScan(int id, double t, const std::function<cv::Mat()>& disparity);
+  /// The voxel thread (threaded mode): integrates queued scans, advances sliced rebuilds while
+  /// idle.
+  void voxelLoop();
   /// Rebuilds the voxel map if loop corrections moved integrated keyframes enough.
   void maybeRebuildVoxels(double t, bool force);
   /// Advances a sliced voxel rebuild by voxel_rebuild_scans_per_keyframe scans (per keyframe).
@@ -315,6 +330,21 @@ class LoopCloser {
   std::condition_variable queue_cv_, idle_cv_;
   bool busy_ = false, stop_ = false;
   std::thread worker_;
+  // Voxel thread and its queue (threaded mode), guarded by voxel_queue_mutex_.
+  struct VoxelJob {
+    int id = -1;
+    double t = 0.0;
+    cv::Mat left, right;
+  };
+  std::mutex voxel_queue_mutex_;
+  std::deque<VoxelJob> voxel_queue_;
+  std::condition_variable voxel_cv_, voxel_idle_cv_;
+  bool voxel_busy_ = false, voxel_stop_ = false;
+  std::thread voxel_worker_;
+  /// Voxel-thread time per keyframe id (merged into keyframeTimings()), and rebuild time spent
+  /// while it had no scan to integrate; guarded by state_mutex_.
+  std::unordered_map<int, KeyframeTiming> voxel_timings_;
+  double voxel_idle_rebuild_ms_ = 0.0;
 };
 
 }  // namespace turkey

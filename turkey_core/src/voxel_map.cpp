@@ -544,6 +544,18 @@ void VoxelMap::poseChange(const std::vector<std::pair<int, gtsam::Pose3>>& poses
   }
 }
 
+void VoxelMap::rebuildTargetChange(const std::vector<std::pair<int, gtsam::Pose3>>& poses,
+                                   double* translation, double* rotation) const {
+  *translation = *rotation = 0.0;
+  for (const auto& [id, pose] : poses) {
+    const auto it = next_poses_.find(id);
+    if (it == next_poses_.end()) continue;
+    const gtsam::Pose3 d = it->second.between(pose);
+    *translation = std::max(*translation, d.translation().norm());
+    *rotation = std::max(*rotation, gtsam::Rot3::Logmap(d.rotation()).norm());
+  }
+}
+
 void VoxelMap::rebuild(const std::vector<std::pair<int, gtsam::Pose3>>& poses) {
   beginRebuild(poses);
   rebuildStep(std::numeric_limits<int>::max());

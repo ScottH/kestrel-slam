@@ -246,6 +246,15 @@ struct LoopClosureConfig {
   double map_keyframe_min_distance_m = 0.0;
   double map_keyframe_min_angle_deg = 0.0;
   double map_keyframe_max_interval_s = 2.0;
+  /// Local loop search (M10): once the session is in the map (always without a loaded map;
+  /// after relocalization with one), place recognition only considers keyframes whose
+  /// optimized pose is within `local_search_radius_m` of the query's and whose camera looks
+  /// within `local_search_max_angle_deg` of the same direction. Every
+  /// `local_search_global_every`-th keyframe searches the whole map, so a pose that is wrong by
+  /// more than the radius (or a missed loop far away) is still found. 0: global search always.
+  double local_search_radius_m = 0.0;
+  double local_search_max_angle_deg = 90.0;
+  int local_search_global_every = 10;
 };
 
 /// Lifelong map management and the dense voxel map.

@@ -228,6 +228,61 @@ TEST_F(VoxelMapTest, GridShowsTheBoxThenFreeSpace) {
   EXPECT_EQ(mismatches, 0);
 }
 
+// The grid is kept up to date column by column between projections (the map thread asks for it
+// every couple of seconds); it must equal a full projection of the same map at any time.
+TEST_F(VoxelMapTest, IncrementalGridEqualsFullProjection) {
+  const std::string path =
+      (fs::temp_directory_path() / ("kestrel_grid_" + std::to_string(::getpid()) + ".ot")).string();
+  VoxelMap map(config_);
+  auto check = [&](const char* when) {
+    const OccupancyGrid2D inc = map.projectGrid();
+    map.save(path);
+    VoxelMap fresh(config_);
+    fresh.load(path);  // indexed from scratch: its first projection walks the whole band
+    const OccupancyGrid2D full = fresh.projectGrid();
+    ASSERT_EQ(inc.width, full.width) << when;
+    ASSERT_EQ(inc.height, full.height) << when;
+    EXPECT_DOUBLE_EQ(inc.origin_x, full.origin_x) << when;
+    EXPECT_DOUBLE_EQ(inc.origin_y, full.origin_y) << when;
+    EXPECT_DOUBLE_EQ(inc.floor_z, full.floor_z) << when;
+    int differ = 0;
+    for (std::size_t i = 0; i < inc.cells.size(); ++i) differ += inc.cells[i] != full.cells[i];
+    EXPECT_EQ(differ, 0) << when << ": cells differ";
+  };
+  for (int i = 0; i < 15; ++i) {
+    run(&map, 1, true);
+    map.projectGrid();  // as the map thread does between scans
+  }
+  check("box there");
+  for (int i = 0; i < 20; ++i) {
+    run(&map, 1, false);
+    map.projectGrid();
+  }
+  check("box gone");
+  // A loop correction: rebuild at shifted poses, sliced, while scans keep arriving and the map
+  // thread keeps projecting.
+  std::vector<std::pair<int, gtsam::Pose3>> corrected;
+  for (int i = 0; i < id_; ++i) {
+    corrected.emplace_back(i, cameraAt(-0.4 + 0.2 * (i % 5)) *
+                                  gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(0.1, 0.0, 0.05)));
+  }
+  map.beginRebuild(corrected);
+  bool done = false;
+  for (int i = 0; !done && i < 200; ++i) {
+    done = map.rebuildStep(3);
+    if (i % 2 == 0) run(&map, 1, false);
+    map.projectGrid();
+  }
+  ASSERT_TRUE(done);
+  check("after a sliced rebuild");
+  for (int i = 0; i < 10; ++i) {
+    run(&map, 1, false);
+    map.projectGrid();
+  }
+  check("scans after the rebuild");
+  fs::remove(path);
+}
+
 TEST_F(VoxelMapTest, RebuildRemovesTheDoubleWall) {
   VoxelMap map(config_);
   std::vector<std::pair<int, gtsam::Pose3>> truth;

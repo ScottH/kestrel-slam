@@ -44,6 +44,8 @@ Laptop, office2 live unless noted. "Worker" is a frame's whole turn on the worke
 | 5 | #30 | estimator on its own thread, beside the front end | Gemini config (`estimator.pipelined`) | worker 16.9 → 14.5 ms; replays 2–12 % faster; pays off most when frames queue up (slower boards) | mean ATE VIO −6 %, SLAM unchanged; datasets 2 / 12 beyond tolerance |
 | 6 | #31 | compiler flags: `-O2`, LTO, `-march=x86-64-v3` / `native`, GTSAM from source | not adopted | gtsam + Kestrel at `x86-64-v3`: smoother −10 %, wall time −1 % (gpubox); the rest: none | unchanged; Kestrel alone with `-march` crashes |
 | 7 | #33 | map keyframes and voxel scans by motion, not time | Gemini config (`loop_closure.map_keyframe_*`, `mapping.voxel_min_*`) | datasets: map keyframes −49 %, wall time −33 %; voxel scans −38 %; office loop: map keyframes −13 %, voxel scans −32 %, voxel time 227 → 105 s | final ATE +7 %, 1 / 12 beyond tolerance; voxel precision ±0, completeness −1.2 pt |
+| 8 | #34 | incremental occupied-voxel index: the map thread's snapshot no longer walks the octree under the voxel lock | all | office loop: map publish 1.46 → 0.62 s (median), loop-closer work 448 → 359 s (rebuild-stage lock waits 196 → 102 s) | identical voxels, grid and floor (unit tests) |
+| 9 | #34 | local loop search once in the map: radius 5 m + view angle, a global query every 10th | Gemini config (`loop_closure.local_search_*`) | datasets: wall time −14 %; office loop: place recognition 84 → 18 s, loop-closer work 359 → 297 s, run 444 → 392 s | datasets: ATE identical, 0 / 12 beyond tolerance; office: 31 loops, end − start 0.021 m |
 
 ### 0. The first profile (PR #27)
 
@@ -293,6 +295,46 @@ and the gpubox numbers, rather than single office timings.
 
 Adopted in the Gemini config: map keyframes 0.15 m / 10°, voxel scans 1 m / 20°, both at most 2 s
 apart. The EuRoC / TUM-VI configs keep every keyframe (the benchmark baseline).
+
+### 8–9. The loop closer's lock and its search space (PR #34)
+
+A fresh live mapping run (1732 map keyframes, 246 m) left the loop closer at 921 ms per keyframe,
+677 s of it in the "rebuild" stage although only one rebuild ran. The stage was **waiting**: the
+map thread's snapshot (`LoopCloser::voxelSnapshot`) held the voxel lock while it walked the
+whole octree three times (occupied voxels, the 2-D grid, the floor estimate), seconds on a big
+map, and the loop closer's voxel update and rebuild steps queue behind that lock.
+
+* **Incremental index** (`VoxelMap`, #8): every integration already knows which voxels changed
+  class, so the map keeps the set of occupied voxels, a per-layer histogram for the floor
+  estimate and the grid's columns up to date as it goes. A snapshot copies the set; the grid
+  recomputes only columns touched since the last one. The index is rebuilt in one walk after a
+  map rebuild or load. Outputs are unchanged (unit tests compare against the full walk).
+* **Local loop search** (`loop_closure.local_search_radius_m`, #9): once the map is localized,
+  place recognition only accepts candidates within 5 m of the current pose whose camera axis is
+  within 90° of the current one; every 10th query (and every relocalization query) is still
+  global, so drift larger than the radius is still caught.
+
+EuRoC + TUM-VI, 12 sequences × 3 starts on gpubox (every map keyframe, as in the benchmark configs):
+
+| local search | wall time | final ATE | online ATE | loops | wrong | beyond tolerance |
+|---|---|---|---|---|---|---|
+| off (before) | 1900 s | 0.0301 m | 0.0454 m | 971 | 4 | — |
+| **5 m** | **1632 s** | 0.0301 m | 0.0454 m | 973 | 4 | 0 |
+| 3 m | 1579 s | 0.0301 m | 0.0454 m | 974 | 4 | 0 |
+
+The datasets are single rooms, so a 5 m radius excludes little; the saving is larger in a big map.
+
+Big office loop (laptop, live-paced replay, Gemini config with #7):
+
+| | loops | end − start | loop-closer work | rebuild stage | voxels | place recognition | map publish median / p95 | run incl. catch-up |
+|---|---|---|---|---|---|---|---|---|
+| before (#7) | 26 | 0.141 m | 448 s | 196 s | 105 s | 82 s | 1460 / 2382 ms | 524 s |
+| + index (#8) | 32 | 0.049 m | 359 s | 102 s | 99 s | 84 s | 623 / 1564 ms | 444 s |
+| **+ local search 5 m (#9)** | 31 | 0.021 m | **297 s** | 110 s | 95 s | **18 s** | 610 / 1425 ms | **392 s** |
+
+Adopted: the index everywhere; local search at 5 m in the Gemini config (the dataset configs keep
+the global search, the benchmark baseline). Still left in the rebuild stage: the rebuilds
+themselves, and waits on the remaining map-thread copies.
 
 ## What did not help
 

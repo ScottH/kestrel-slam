@@ -59,6 +59,10 @@ loop_closure:
   map_keyframe_min_distance_m: 0.15
   map_keyframe_min_angle_deg: 10.0
   map_keyframe_max_interval_s: 2.0
+  # Local loop search once localized (docs/performance.md §8–9): candidates within 5 m and 90° of
+  # view, a global query every 10th. Office loop: place recognition 84 → 18 s; datasets −14 %
+  # wall time, ATE identical.
+  local_search_radius_m: 5.0
 
 mapping:
   # Voxel scans by motion (docs/performance.md §7): integrate once moved 1 m or turned 20°

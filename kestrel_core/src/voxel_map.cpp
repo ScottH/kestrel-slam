@@ -32,7 +32,45 @@ double logit(double p) {
 
 enum State : uint8_t { kUnknown = 0, kFree = 1, kOccupied = 2 };
 
+uint64_t packKey(const octomap::OcTreeKey& k) {
+  return (static_cast<uint64_t>(k[0]) << 32) | (static_cast<uint64_t>(k[1]) << 16) | k[2];
+}
+octomap::OcTreeKey unpackKey(uint64_t v) {
+  return octomap::OcTreeKey(static_cast<octomap::key_type>(v >> 32),
+                            static_cast<octomap::key_type>((v >> 16) & 0xffff),
+                            static_cast<octomap::key_type>(v & 0xffff));
+}
+// Horizontal layer of a key: floor(z / resolution) of the voxel centre (OctoMap keys are offset
+// by 2^15 at the default tree depth of 16).
+constexpr long kKeyOffset = 32768;
+long layerOf(const octomap::OcTreeKey& k) {
+  return static_cast<long>(k[2]) - kKeyOffset;
+}
+
 }  // namespace
+
+struct VoxelMap::Index {
+  std::unordered_set<uint64_t> occupied;  ///< full-depth keys classified occupied
+  std::map<long, int> layers;             ///< occupied voxels per horizontal layer (floor)
+  bool have_bounds = false;               ///< x / y key bounds of every classified voxel
+  int kx0 = 0, kx1 = -1, ky0 = 0, ky1 = -1;
+  // The 2-D grid, kept between calls: only columns whose band changed are recomputed.
+  bool grid_valid = false;
+  int kz_lo = 0, kz_hi = -1;  ///< the height band the cells were computed for (keys)
+  int gx0 = 0, gy0 = 0, gw = 0, gh = 0;
+  std::vector<int8_t> cells;
+  std::unordered_set<uint32_t> dirty;  ///< (x key << 16) | y key
+
+  void bound(int x0, int x1, int y0, int y1) {
+    if (!have_bounds) {
+      kx0 = x0, kx1 = x1, ky0 = y0, ky1 = y1;
+      have_bounds = true;
+      return;
+    }
+    kx0 = std::min(kx0, x0), kx1 = std::max(kx1, x1);
+    ky0 = std::min(ky0, y0), ky1 = std::max(ky1, y1);
+  }
+};
 
 struct VoxelMap::Track {
   State state = kUnknown;                                        ///< confirmed
@@ -51,7 +89,8 @@ struct VoxelMap::Tracks {
 VoxelMap::VoxelMap(const MappingConfig& config)
     : config_(config),
       tree_(std::make_unique<octomap::OcTree>(config.voxel_size_m)),
-      tracks_(std::make_unique<Tracks>()) {
+      tracks_(std::make_unique<Tracks>()),
+      index_(std::make_unique<Index>()) {
   tree_->setProbHit(config.voxel_hit_probability);
   tree_->setProbMiss(config.voxel_miss_probability);
   tree_->setClampingThresMin(config.voxel_clamp_min);
@@ -369,6 +408,11 @@ std::vector<ChangeEvent> VoxelMap::apply(double t, const gtsam::Pose3& T_map_cam
   // nothing changed in the world, and re-applying every scan at once (dwell can never pass)
   // would create change state for millions of voxels — on MH_04 that churn left ~650 MB of
   // freed-but-held heap after each rebuild.
+  if (indexing_) {
+    for (const auto& tc : touched) {
+      if (tc.before != tc.now) indexTouch(tc.key, tc.before, tc.now);
+    }
+  }
   std::vector<ChangeEvent> out;
   std::vector<octomap::OcTreeKey> settled;
   if (!events) touched.clear();
@@ -523,7 +567,9 @@ bool VoxelMap::rebuildStep(int max_scans) {
     const auto it = next_poses_.find(s.id);
     if (it != next_poses_.end()) s.T_map_cam = it->second;
     std::swap(tree_, next_);  // apply() writes tree_: point it at the new map for this scan
+    indexing_ = false;        // the index describes the served map, not this one
     apply(0.0, s.T_map_cam, s.points(), false);
+    indexing_ = true;
     std::swap(tree_, next_);
   }
   timing_ = timing;
@@ -538,93 +584,185 @@ bool VoxelMap::rebuildStep(int max_scans) {
   tracks_->map.clear();
   pending_.clear();
   maintain();
+  reindex();
   return true;
 }
 
-std::vector<gtsam::Point3> VoxelMap::occupiedVoxels() const {
-  std::vector<gtsam::Point3> out;
+void VoxelMap::indexTouch(const octomap::OcTreeKey& key, int before, int now) {
+  Index& I = *index_;
+  I.bound(key[0], key[0], key[1], key[1]);
+  const uint64_t packed = packKey(key);
+  if (before == kOccupied && I.occupied.erase(packed)) {
+    const auto layer = I.layers.find(layerOf(key));
+    if (layer != I.layers.end() && --layer->second == 0) I.layers.erase(layer);
+  }
+  if (now == kOccupied && I.occupied.insert(packed).second) ++I.layers[layerOf(key)];
+  if (I.grid_valid && key[2] >= I.kz_lo && key[2] <= I.kz_hi) {
+    I.dirty.insert((static_cast<uint32_t>(key[0]) << 16) | key[1]);
+  }
+}
+
+void VoxelMap::reindex() {
+  Index& I = *index_;
+  I = Index{};
   const double l_occ = logit(config_.voxel_occupied_threshold);
+  const double res = config_.voxel_size_m;
   for (auto it = tree_->begin_leafs(), end = tree_->end_leafs(); it != end; ++it) {
-    if (it->getLogOdds() <= l_occ) continue;
-    // A pruned leaf can be larger than one voxel; emit its voxels so the cloud is uniform.
-    const double size = it.getSize(), res = config_.voxel_size_m;
+    // A pruned leaf can be larger than one voxel: index its full-depth voxels.
+    const double size = it.getSize();
     const int n = std::max(1, static_cast<int>(std::lround(size / res)));
-    const double x0 = it.getX() - size / 2 + res / 2, y0 = it.getY() - size / 2 + res / 2,
-                 z0 = it.getZ() - size / 2 + res / 2;
+    const octomap::OcTreeKey k0 = tree_->coordToKey(
+        octomap::point3d(static_cast<float>(it.getX() - size / 2 + res / 2),
+                         static_cast<float>(it.getY() - size / 2 + res / 2),
+                         static_cast<float>(it.getZ() - size / 2 + res / 2)));
+    I.bound(k0[0], k0[0] + n - 1, k0[1], k0[1] + n - 1);
+    if (it->getLogOdds() <= l_occ) continue;
     for (int i = 0; i < n; ++i) {
       for (int j = 0; j < n; ++j) {
-        for (int k = 0; k < n; ++k) out.emplace_back(x0 + i * res, y0 + j * res, z0 + k * res);
+        for (int k = 0; k < n; ++k) {
+          const octomap::OcTreeKey key(static_cast<octomap::key_type>(k0[0] + i),
+                                       static_cast<octomap::key_type>(k0[1] + j),
+                                       static_cast<octomap::key_type>(k0[2] + k));
+          if (I.occupied.insert(packKey(key)).second) ++I.layers[layerOf(key)];
+        }
       }
     }
+  }
+}
+
+std::vector<gtsam::Point3> VoxelMap::occupiedVoxels() const {
+  // From the index: O(occupied voxels), not O(octree). Sorted, so the order is deterministic.
+  std::vector<uint64_t> keys(index_->occupied.begin(), index_->occupied.end());
+  std::sort(keys.begin(), keys.end());
+  std::vector<gtsam::Point3> out;
+  out.reserve(keys.size());
+  for (const uint64_t v : keys) {
+    const octomap::point3d c = tree_->keyToCoord(unpackKey(v));
+    out.emplace_back(c.x(), c.y(), c.z());
   }
   return out;
 }
 
 double VoxelMap::estimateFloor() const {
   if (!std::isnan(config_.grid_floor_z)) return config_.grid_floor_z;
-  const auto voxels = occupiedVoxels();
-  if (voxels.empty()) return 0.0;
-  // Occupied voxels per horizontal layer. The floor is the busiest layer in the lower part of
-  // the height range (walls spread evenly over many layers; a large ceiling would sit high).
-  std::map<long, int> layers;
-  std::vector<double> zs;
-  zs.reserve(voxels.size());
-  for (const auto& v : voxels) {
-    ++layers[std::lround(std::floor(v.z() / config_.voxel_size_m))];
-    zs.push_back(v.z());
-  }
-  std::sort(zs.begin(), zs.end());
-  const double lo = zs[zs.size() / 50], hi = zs[zs.size() * 49 / 50];
-  const long top_candidate = std::lround(std::floor((lo + 0.4 * (hi - lo)) / config_.voxel_size_m));
+  const auto& layers = index_->layers;  // occupied voxels per horizontal layer
+  long total = 0;
+  for (const auto& [z, n] : layers) total += n;
+  if (total == 0) return 0.0;
+  const double res = config_.voxel_size_m;
+  // Height of the voxel at rank r (in ascending z): the centre of its layer.
+  const auto at_rank = [&](long r) {
+    long seen = 0;
+    for (const auto& [z, n] : layers) {
+      seen += n;
+      if (seen > r) return (static_cast<double>(z) + 0.5) * res;
+    }
+    return (static_cast<double>(layers.rbegin()->first) + 0.5) * res;
+  };
+  // The floor is the busiest layer in the lower part of the height range (walls spread evenly
+  // over many layers; a large ceiling would sit high).
+  const double lo = at_rank(total / 50), hi = at_rank(total * 49 / 50);
+  const long top_candidate = std::lround(std::floor((lo + 0.4 * (hi - lo)) / res));
   long peak = layers.begin()->first;
   for (const auto& [z, n] : layers) {
-    if (z <= top_candidate && n > layers[peak]) peak = z;
+    if (z <= top_candidate && n > layers.at(peak)) peak = z;
   }
   // Stereo noise smears the floor over several layers (≈ 15 cm on EuRoC V1): the floor SURFACE is
   // the top of that slab, the highest consecutive layer still holding a quarter of the peak.
   long top = peak;
   while (layers.count(top + 1) && layers.at(top + 1) * 4 >= layers.at(peak)) ++top;
-  return (top + 1) * config_.voxel_size_m;  // upper face of the top floor layer
+  return (top + 1) * res;  // upper face of the top floor layer
 }
 
 OccupancyGrid2D VoxelMap::projectGrid() const {
+  Index& I = *index_;
   OccupancyGrid2D g;
-  g.resolution = config_.voxel_size_m;
+  const double res = config_.voxel_size_m;
+  g.resolution = res;
   g.floor_z = estimateFloor();
-  double x0, y0, z0, x1, y1, z1;
-  tree_->getMetricMin(x0, y0, z0);
-  tree_->getMetricMax(x1, y1, z1);
-  if (tree_->size() == 0 || x1 <= x0 || y1 <= y0) return g;
-  g.origin_x = x0;
-  g.origin_y = y0;
-  g.width = static_cast<int>(std::ceil((x1 - x0) / g.resolution));
-  g.height = static_cast<int>(std::ceil((y1 - y0) / g.resolution));
-  g.cells.assign(static_cast<std::size_t>(g.width) * g.height, -1);
-  const double l_occ = logit(config_.voxel_occupied_threshold);
-  const double l_free = logit(config_.voxel_free_threshold);
+  if (!I.have_bounds) return g;
   const double zmin = g.floor_z + config_.grid_min_height_m,
                zmax = g.floor_z + config_.grid_max_height_m;
-  const octomap::point3d bmin(static_cast<float>(x0), static_cast<float>(y0),
-                              static_cast<float>(zmin));
-  const octomap::point3d bmax(static_cast<float>(x1), static_cast<float>(y1),
-                              static_cast<float>(zmax));
-  for (auto it = tree_->begin_leafs_bbx(bmin, bmax), end = tree_->end_leafs_bbx(); it != end;
-       ++it) {
-    const double l = it->getLogOdds();
-    const int8_t value = l > l_occ ? 100 : (l < l_free ? 0 : -1);
-    if (value < 0) continue;
-    const double size = it.getSize();
-    const int cx0 = std::max(0, static_cast<int>((it.getX() - size / 2 - x0) / g.resolution));
-    const int cy0 = std::max(0, static_cast<int>((it.getY() - size / 2 - y0) / g.resolution));
-    const int n = std::max(1, static_cast<int>(std::lround(size / g.resolution)));
-    for (int cy = cy0; cy < std::min(g.height, cy0 + n); ++cy) {
-      for (int cx = cx0; cx < std::min(g.width, cx0 + n); ++cx) {
-        int8_t& cell = g.cells[static_cast<std::size_t>(cy) * g.width + cx];
-        // Any occupied voxel in the column makes it occupied; free only if nothing is occupied.
-        if (value == 100 || cell < 0) cell = value;
+  const int kz_lo = tree_->coordToKey(zmin), kz_hi = tree_->coordToKey(zmax);
+  const double l_occ = logit(config_.voxel_occupied_threshold);
+  const double l_free = logit(config_.voxel_free_threshold);
+  const auto cellAt = [&I](int kx, int ky) -> int8_t& {
+    return I.cells[static_cast<std::size_t>(ky - I.gy0) * I.gw + (kx - I.gx0)];
+  };
+  if (!I.grid_valid || kz_lo != I.kz_lo || kz_hi != I.kz_hi) {
+    // Full projection (first call, after reindex(), or the floor estimate moved the band): every
+    // leaf in the band, as one bounding-box walk.
+    I.gx0 = I.kx0, I.gy0 = I.ky0;
+    I.gw = I.kx1 - I.kx0 + 1, I.gh = I.ky1 - I.ky0 + 1;
+    I.cells.assign(static_cast<std::size_t>(I.gw) * I.gh, -1);
+    I.kz_lo = kz_lo, I.kz_hi = kz_hi;
+    const octomap::point3d bmin(static_cast<float>((I.kx0 - kKeyOffset) * res),
+                                static_cast<float>((I.ky0 - kKeyOffset) * res),
+                                static_cast<float>(zmin));
+    const octomap::point3d bmax(static_cast<float>((I.kx1 + 1 - kKeyOffset) * res),
+                                static_cast<float>((I.ky1 + 1 - kKeyOffset) * res),
+                                static_cast<float>(zmax));
+    for (auto it = tree_->begin_leafs_bbx(bmin, bmax), end = tree_->end_leafs_bbx(); it != end;
+         ++it) {
+      const double l = it->getLogOdds();
+      const int8_t value = l > l_occ ? 100 : (l < l_free ? 0 : -1);
+      if (value < 0) continue;
+      const double size = it.getSize();
+      const int n = std::max(1, static_cast<int>(std::lround(size / res)));
+      const octomap::OcTreeKey k0 =
+          tree_->coordToKey(octomap::point3d(static_cast<float>(it.getX() - size / 2 + res / 2),
+                                             static_cast<float>(it.getY() - size / 2 + res / 2),
+                                             static_cast<float>(it.getZ())));
+      for (int ky = std::max<int>(k0[1], I.gy0); ky < std::min<int>(k0[1] + n, I.gy0 + I.gh);
+           ++ky) {
+        for (int kx = std::max<int>(k0[0], I.gx0); kx < std::min<int>(k0[0] + n, I.gx0 + I.gw);
+             ++kx) {
+          int8_t& cell = cellAt(kx, ky);
+          // Any occupied voxel in the column makes it occupied; free only if nothing is occupied.
+          if (value == 100 || cell < 0) cell = value;
+        }
       }
     }
+    I.dirty.clear();
+    I.grid_valid = true;
+  } else {
+    // Incremental: grow the grid to the current bounds, then recompute only the columns that
+    // had a voxel in the band change class since the last call (~35 lookups per column).
+    if (I.kx0 < I.gx0 || I.ky0 < I.gy0 || I.kx1 >= I.gx0 + I.gw || I.ky1 >= I.gy0 + I.gh) {
+      const int nx0 = I.kx0, ny0 = I.ky0, nw = I.kx1 - I.kx0 + 1, nh = I.ky1 - I.ky0 + 1;
+      std::vector<int8_t> grown(static_cast<std::size_t>(nw) * nh, -1);
+      for (int y = 0; y < I.gh; ++y) {
+        std::copy_n(I.cells.begin() + static_cast<std::ptrdiff_t>(y) * I.gw, I.gw,
+                    grown.begin() + static_cast<std::ptrdiff_t>(y + I.gy0 - ny0) * nw +
+                        (I.gx0 - nx0));
+      }
+      I.cells.swap(grown);
+      I.gx0 = nx0, I.gy0 = ny0, I.gw = nw, I.gh = nh;
+    }
+    for (const uint32_t col : I.dirty) {
+      const int kx = static_cast<int>(col >> 16), ky = static_cast<int>(col & 0xffff);
+      int8_t value = -1;
+      for (int kz = kz_lo; kz <= kz_hi; ++kz) {
+        const octomap::OcTreeNode* node = tree_->search(octomap::OcTreeKey(
+            static_cast<octomap::key_type>(kx), static_cast<octomap::key_type>(ky),
+            static_cast<octomap::key_type>(kz)));
+        if (!node) continue;
+        const double l = node->getLogOdds();
+        if (l > l_occ) {
+          value = 100;
+          break;
+        }
+        if (l < l_free) value = 0;
+      }
+      cellAt(kx, ky) = value;
+    }
+    I.dirty.clear();
   }
+  g.origin_x = (I.gx0 - kKeyOffset) * res;
+  g.origin_y = (I.gy0 - kKeyOffset) * res;
+  g.width = I.gw;
+  g.height = I.gh;
+  g.cells = I.cells;
   return g;
 }
 
@@ -649,6 +787,7 @@ void VoxelMap::load(const std::string& path) {
   tracks_->map.clear();  // confirmed states come from the loaded occupancy on first touch
   pending_.clear();
   scans_.clear();
+  reindex();
 }
 
 void saveMapServerGrid(const OccupancyGrid2D& grid, const std::string& stem) {

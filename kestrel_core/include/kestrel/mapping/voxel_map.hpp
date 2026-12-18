@@ -158,6 +158,12 @@ class VoxelMap {
   bool nearSurface(const octomap::OcTreeKey& key, double t, bool established) const;
   /// Refreshes inner nodes and prunes identical children (every few scans, and before saving).
   void maintain();
+  /// Incremental index of the served map, so occupiedVoxels() / projectGrid() do not walk the
+  /// whole octree (they run under the loop closer's voxel lock, for every map publish: walking a
+  /// large office map took seconds and stalled the loop closer). Kept up to date from apply()'s
+  /// before / after classes; rebuilt by reindex() after load() and a rebuild.
+  void indexTouch(const octomap::OcTreeKey& key, int before, int now);
+  void reindex();
 
   MappingConfig config_;
   std::unique_ptr<octomap::OcTree> tree_;
@@ -178,6 +184,9 @@ class VoxelMap {
   std::size_t next_pos_ = 0;               ///< next stored scan to re-integrate into next_
   std::unordered_map<int, gtsam::Pose3> next_poses_;
   int appeared_ = 0, disappeared_ = 0;
+  struct Index;  // see indexTouch()
+  std::unique_ptr<Index> index_;
+  bool indexing_ = true;  ///< false while apply() writes the map being rebuilt
 };
 
 /// Writes the grid in the ROS map_server format (`<stem>.pgm` + `<stem>.yaml`), which Nav2 loads.

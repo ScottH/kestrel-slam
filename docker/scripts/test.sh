@@ -9,6 +9,6 @@ set +u
 source /ws/install/setup.bash
 set -u
 cd /ws
-colcon test --base-paths src/kestrel_slam --event-handlers console_direct+ \
+colcon test --base-paths src/turkey_slam --event-handlers console_direct+ \
   --return-code-on-test-failure
 colcon test-result --verbose

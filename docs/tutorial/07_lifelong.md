@@ -8,15 +8,15 @@ Theory: [ch. 09](../theory/09_lifelong_mapping.md) (persistence filters).
 
 | Piece | Where |
 |-------|-------|
-| The persistence filter: the posterior that a point still exists, from its detections and misses, in constant time per update (log-space recursion) | `kestrel/mapping/persistence_filter.hpp` |
-| Observations: dense stereo depth (SGBM) decides **occluded** (something in front), **seen through** (gone, for sure), or **surface present**; guided ORB re-detection decides detected or missed | `kestrel/mapping/persistence_observer.hpp` |
+| The persistence filter: the posterior that a point still exists, from its detections and misses, in constant time per update (log-space recursion) | `turkey/mapping/persistence_filter.hpp` |
+| Observations: dense stereo depth (SGBM) decides **occluded** (something in front), **seen through** (gone, for sure), or **surface present**; guided ORB re-detection decides detected or missed | `turkey/mapping/persistence_observer.hpp` |
 | Pruning, stale keyframes, new keyframes over changed areas, culling of repeated views on save | `LoopCloser::updatePersistence()`, `exportMap()` |
 
 ## Run it
 
 ```bash
-/ws/build/kestrel_core/test_lifelong                              # synthetic: removed objects, occlusion
-/ws/src/kestrel_slam/tools/lifelong_report.py --chains tumvi_rooms   # 6 chained sessions
+/ws/build/turkey_core/test_lifelong                              # synthetic: removed objects, occlusion
+/ws/src/turkey_slam/tools/lifelong_report.py --chains tumvi_rooms   # 6 chained sessions
 ```
 
 ## What you should see

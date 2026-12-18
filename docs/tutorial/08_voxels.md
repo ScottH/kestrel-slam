@@ -5,7 +5,7 @@ disappeared, across sessions. Theory: [ch. 10](../theory/10_volumetric_mapping.m
 
 ## Code tour
 
-`kestrel/mapping/voxel_map.hpp`, `VoxelMap`, built on OctoMap:
+`turkey/mapping/voxel_map.hpp`, `VoxelMap`, built on OctoMap:
 
 | Step | Where |
 |------|-------|
@@ -19,10 +19,10 @@ disappeared, across sessions. Theory: [ch. 10](../theory/10_volumetric_mapping.m
 ## Run it
 
 ```bash
-R=/ws/install/kestrel_core/lib/kestrel_core/run_vio
-$R /data/datasets/euroc/V1_02_medium /ws/src/kestrel_slam/kestrel_core/config/euroc.yaml /data/results/v1 --foxglove --rate 1
-/ws/src/kestrel_slam/tools/render_map.py /data/results/v1      # a picture of voxels + grid
-/ws/src/kestrel_slam/tools/voxel_report.py --jobs 3             # accuracy vs. the laser scan, false changes
+R=/ws/install/turkey_core/lib/turkey_core/run_vio
+$R /data/datasets/euroc/V1_02_medium /ws/src/turkey_slam/turkey_core/config/euroc.yaml /data/results/v1 --foxglove --rate 1
+/ws/src/turkey_slam/tools/render_map.py /data/results/v1      # a picture of voxels + grid
+/ws/src/turkey_slam/tools/voxel_report.py --jobs 3             # accuracy vs. the laser scan, false changes
 ```
 
 ## What you should see

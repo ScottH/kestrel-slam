@@ -6,8 +6,8 @@ clip, and a few hours of downloads for the full benchmark set.
 ## 0.1 Build and test
 
 ```bash
-git clone https://github.com/ScottH/kestrel-slam.git && cd kestrel-slam
-export KESTREL_DATA_DIR=$PWD/data            # datasets, maps, results live here
+git clone https://github.com/ScottH/turkey-slam.git && cd turkey-slam
+export TURKEY_DATA_DIR=$PWD/data            # datasets, maps, results live here
 docker compose build                         # the dev image (~10–15 min the first time)
 docker compose run --rm test                 # build + all unit tests (~80 tests)
 ```
@@ -22,9 +22,9 @@ CI runs the whole pipeline on the first 40 s of TUM-VI room1, plus the ORB vocab
 
 ```bash
 curl -L -o /tmp/ci.tar.gz \
-  https://github.com/ScottH/kestrel-slam/releases/download/ci-data-v1/kestrel_ci_data.tar.gz
-mkdir -p $KESTREL_DATA_DIR && tar -xzf /tmp/ci.tar.gz -C $KESTREL_DATA_DIR
-docker compose run --rm shell /ws/src/kestrel_slam/tools/regression_report.py --ci
+  https://github.com/ScottH/turkey-slam/releases/download/ci-data-v2/turkey_ci_data.tar.gz
+mkdir -p $TURKEY_DATA_DIR && tar -xzf /tmp/ci.tar.gz -C $TURKEY_DATA_DIR
+docker compose run --rm shell /ws/src/turkey_slam/tools/regression_report.py --ci
 ```
 
 You should see `✅ pass`, a VIO ATE of about 1.5–2 cm and a SLAM ATE of about 1.4 cm, and
@@ -35,17 +35,17 @@ byte.
 
 ```bash
 docker compose run --rm -p 8765:8765 shell \
-  /ws/install/kestrel_core/lib/kestrel_core/run_vio /data/datasets/ci/tumvi_room1_40s \
-  /ws/src/kestrel_slam/kestrel_core/config/tumvi_512.yaml /data/results/watch --foxglove --rate 1
+  /ws/install/turkey_core/lib/turkey_core/run_vio /data/datasets/ci/tumvi_room1_40s \
+  /ws/src/turkey_slam/turkey_core/config/tumvi_512.yaml /data/results/watch --foxglove --rate 1
 ```
 
 Open [Foxglove](https://app.foxglove.dev), connect to `ws://localhost:8765`, and import
-`tools/foxglove/kestrel_layout.json`. [visualization.md](../visualization.md) explains every
+`tools/foxglove/turkey_layout.json`. [visualization.md](../visualization.md) explains every
 panel.
 
 ## 0.4 The full benchmark set
 
-| Data | Where | Into `$KESTREL_DATA_DIR/datasets/` |
+| Data | Where | Into `$TURKEY_DATA_DIR/datasets/` |
 |------|-------|------------------------------------|
 | TUM-VI room1–6 (512×512, 16 bit) | `https://cdn2.vision.in.tum.de/tumvi/exported/euroc/512_16/dataset-room<N>_512_16.tar` | `tumvi/room<N>_512_16/` |
 | EuRoC MH_01–05, V1_02 | ETH ASL (the EuRoC MAV dataset page) | `euroc/<name>/` (the folder that contains `mav0/`) |
@@ -53,8 +53,8 @@ panel.
 Then:
 
 ```bash
-docker compose run --rm shell /ws/src/kestrel_slam/tools/regression_report.py --jobs 4
-docker compose run --rm shell /ws/src/kestrel_slam/tools/regression_report.py --starts 0 4 8 --jobs 8
+docker compose run --rm shell /ws/src/turkey_slam/tools/regression_report.py --jobs 4
+docker compose run --rm shell /ws/src/turkey_slam/tools/regression_report.py --starts 0 4 8 --jobs 8
 ```
 
 The first command reproduces the committed baseline `tools/regression_baseline.json`. On a

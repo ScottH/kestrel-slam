@@ -1,6 +1,6 @@
 # 05 — Nonlinear Least Squares
 
-> **Why this chapter exists.** Kestrel's estimator, loop-closure pose graph and initializer all
+> **Why this chapter exists.** Turkey's estimator, loop-closure pose graph and initializer all
 > solve the same kind of problem: find the states that best explain noisy measurements. This
 > chapter derives that problem from probability, shows how it is solved (Gauss–Newton,
 > Levenberg–Marquardt), and covers the structure (sparsity, Schur complement) that makes it fast
@@ -8,7 +8,7 @@
 
 Primary references: **[Nocedal06]** (optimization), **[Triggs00]** (bundle adjustment),
 **[Dellaert17]** (factor graphs), **[Barfoot17]** ch. 4, **[Huber64]** and **[Zhang97]**
-(robust estimation), **[Ceres]** (the solver Kestrel uses).
+(robust estimation), **[Ceres]** (the solver Turkey uses).
 
 ---
 
@@ -25,7 +25,7 @@ $$
 $$
 
 because $-\log$ of a Gaussian is a squared Mahalanobis distance plus a constant. **Least squares is
-MAP estimation under Gaussian noise.** Every term in Kestrel's cost (reprojection, IMU, prior,
+MAP estimation under Gaussian noise.** Every term in Turkey's cost (reprojection, IMU, prior,
 pose-graph edges) is a residual $\mathbf{r}_i$ with a covariance.
 
 ### 1.1 Whitening
@@ -79,7 +79,7 @@ with $\mathbf{D}$ = identity or $\mathrm{diag}(\mathbf{H})$. Large $\mu$ gives a
 gradient-descent step, and small $\mu$ gives Gauss–Newton. After each step, compare the actual
 cost decrease with the decrease the linear model predicted. If the step was good, accept it and
 shrink $\mu$. If it was bad, reject it and grow $\mu$. This is a **trust-region** method
-[Nocedal06]. Ceres uses LM by default, and Kestrel caps both iterations and wall-clock time
+[Nocedal06]. Ceres uses LM by default, and Turkey caps both iterations and wall-clock time
 (`max_solver_iterations`, `max_solver_time_s`). In a sliding window the estimate starts close to
 the optimum, so a few iterations are enough.
 
@@ -112,7 +112,7 @@ measurement with a large error simply gets a small weight. Ceres goes one step f
 uses $\rho''$ to correct the Gauss–Newton Hessian [Triggs00].
 
 **Choosing $\delta$.** On whitened residuals, $\delta\approx1$–$2$ (in σ units) is typical.
-Kestrel uses Cauchy for visual residuals: it suppresses gross outliers almost completely. It is
+Turkey uses Cauchy for visual residuals: it suppresses gross outliers almost completely. It is
 not used for IMU residuals, because those are not outlier-prone, and a robust kernel there would
 just weaken a good constraint.
 
@@ -188,9 +188,9 @@ In a sliding window, the marginalization prior plays the role of option 2.
 
 ---
 
-## 8. In Kestrel
+## 8. In Turkey
 
-Kestrel solves its least-squares problems with **GTSAM** (library policy: DEV_PLAN §2). The
+Turkey solves its least-squares problems with **GTSAM** (library policy: DEV_PLAN §2). The
 factor-graph vocabulary of this chapter maps one-to-one onto GTSAM classes.
 
 | Concept | Where |

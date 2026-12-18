@@ -2,11 +2,11 @@
 
 > **Why this chapter exists.** "State of the art" is a claim about numbers, and SLAM numbers are
 > easy to get subtly wrong: different alignment, different sequences, a lucky run, tuning on the
-> test set. This chapter defines the metrics Kestrel reports, how they are computed, and the rules
+> test set. This chapter defines the metrics Turkey reports, how they are computed, and the rules
 > we follow so that our numbers can be trusted, by us first of all.
 
 Primary references: **[Sturm12]** (ATE/RPE as standard metrics), **[Zhang18]** (trajectory
-evaluation for VIO), **[Umeyama91]** (alignment), **[Grupp17]** (evo, the tool Kestrel uses),
+evaluation for VIO), **[Umeyama91]** (alignment), **[Grupp17]** (evo, the tool Turkey uses),
 **[Burri16]**, **[Schubert18]**, **[Shi20]** (datasets).
 
 ---
@@ -20,7 +20,7 @@ evaluation for VIO), **[Umeyama91]** (alignment), **[Grupp17]** (evo, the tool K
   happened earlier.
 
 A loop-closing SLAM system should be judged mainly on ATE, and odometry (VIO without loops) mainly
-on RPE/drift. Kestrel reports both, for VIO-only and full-system runs.
+on RPE/drift. Turkey reports both, for VIO-only and full-system runs.
 
 ---
 
@@ -57,7 +57,7 @@ The $\mathbf{S}$ matrix prevents a reflection from being returned as a "rotation
 | Visual–inertial (mono or stereo) | **4** (position + yaw) | **4-DoF** (position + yaw); SE(3) is also common |
 
 Aligning with more freedom than the system has *hides* real errors. Sim(3) alignment of a stereo
-system would hide a scale error, for example. Kestrel reports **SE(3)** ATE (so we are comparable
+system would hide a scale error, for example. Turkey reports **SE(3)** ATE (so we are comparable
 with most published stereo-inertial tables) and states the alignment used in every table.
 
 ---
@@ -87,14 +87,14 @@ offsets: a 20 ms offset at 1 m/s is 2 cm of fake error.
 
 ---
 
-## 4. Datasets used by Kestrel
+## 4. Datasets used by Turkey
 
-| Dataset | Sensors | Ground truth | Why it's in Kestrel's suite |
+| Dataset | Sensors | Ground truth | Why it's in Turkey's suite |
 |---------|---------|--------------|-------------------------------|
 | **EuRoC MAV** [Burri16] | global-shutter stereo 20 Hz (752×480), IMU 200 Hz, on a micro aerial vehicle | Vicon / laser tracker | the standard stereo-inertial accuracy benchmark (Machine Hall + Vicon Room sequences) |
 | **TUM-VI** [Schubert18] | stereo fisheye 20 Hz (512×512), IMU 200 Hz, handheld | motion capture (full for room sequences, start/end only for long ones) | robustness: long sequences, indoor/outdoor, lighting changes, equidistant camera model |
-| **OpenLORIS-Scene** [Shi20] | RealSense cameras (RGB-D, stereo fisheye) with IMUs, odometry, on a ground robot | per-sequence ground truth (mocap or lidar SLAM, depending on scene) | **lifelong**: the same scenes revisited with changes, people and lighting variation, which is exactly Kestrel's target |
-| **Own Gemini 335Lg recordings** | the actual sensor | none or partial (loop-closure consistency, start = end) | the real target hardware; before/after-change pairs (`kestrel_capture`) |
+| **OpenLORIS-Scene** [Shi20] | RealSense cameras (RGB-D, stereo fisheye) with IMUs, odometry, on a ground robot | per-sequence ground truth (mocap or lidar SLAM, depending on scene) | **lifelong**: the same scenes revisited with changes, people and lighting variation, which is exactly Turkey's target |
+| **Own Gemini 335Lg recordings** | the actual sensor | none or partial (loop-closure consistency, start = end) | the real target hardware; before/after-change pairs (`turkey_capture`) |
 
 (Check each dataset's documentation for exact stream specifications and the official evaluation
 protocol before publishing numbers.) OpenLORIS defines metrics beyond ATE, notably a *correct
@@ -117,7 +117,7 @@ Latency spikes matter more than averages: one 300 ms stall at the wrong moment l
 
 ---
 
-## 6. Rules for honest reporting (Kestrel's policy)
+## 6. Rules for honest reporting (Turkey's policy)
 
 1. **Same alignment and same sequences** as the baselines we compare to. Prefer re-running the
    baselines ourselves with their published configurations, and say so when numbers are copied
@@ -127,7 +127,7 @@ Latency spikes matter more than averages: one 300 ms stall at the wrong moment l
 3. **Report failures.** A run that loses tracking counts as a failure in the table. It is never
    silently dropped.
 4. **No tuning on the test set.** Tune on a few sequences and report on all. Every result links to
-   the exact config YAML used (`kestrel_info` prints it, and runs store it).
+   the exact config YAML used (`turkey_info` prints it, and runs store it).
 5. **Separate VIO and SLAM.** Report VIO-only and with-loop-closure numbers; loop closure can hide
    a weak odometry.
 6. **Publish the scripts.** `tools/evaluate.py` (planned, M10) wraps `evo` [Grupp17] so anyone can
@@ -135,11 +135,11 @@ Latency spikes matter more than averages: one 300 ms stall at the wrong moment l
 
 ---
 
-## 7. In Kestrel
+## 7. In Turkey
 
 | Concept | Where (planned) |
 |---------|-----------------|
-| Dataset runners (EuRoC, TUM-VI) writing TUM-format trajectories | `kestrel_core/apps/` — **planned (M3/M10)** |
+| Dataset runners (EuRoC, TUM-VI) writing TUM-format trajectories | `turkey_core/apps/` — **planned (M3/M10)** |
 | `tools/evaluate.py` (evo wrapper: ATE/RPE, plots, tables) | **planned (M10)** |
 | `docker compose run --rm euroc <sequence>` | **planned (M10)** |
 | Results table and procedure | `docs/benchmarks.md` — **planned (M10)** |

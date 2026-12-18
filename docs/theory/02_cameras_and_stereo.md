@@ -1,6 +1,6 @@
 # 02 — Cameras and Stereo Geometry
 
-> **Why this chapter exists.** Every visual measurement Kestrel uses is a pixel, and turning
+> **Why this chapter exists.** Every visual measurement Turkey uses is a pixel, and turning
 > pixels into geometry needs a model of the lens (projection and distortion) and of the two-camera
 > rig (epipolar geometry, triangulation). This chapter also covers the properties of the Orbbec
 > Gemini 335L(g) that change how a SLAM system must use it.
@@ -27,7 +27,7 @@ $f_x, f_y$ are focal lengths in pixels and $(c_x, c_y)$ is the principal point. 
 
 * **Depth is lost.** Every point on the ray $s\,\bar{\mathbf{x}}$, $s>0$, projects to the same pixel.
   One camera measures *directions*, not distances.
-* **Normalized coordinates are camera-independent.** Kestrel's estimator works with
+* **Normalized coordinates are camera-independent.** Turkey's estimator works with
   $\bar{\mathbf{x}}$, so the back-end never needs to know about lenses. A measurement noise of
   $\sigma_{px}$ pixels becomes $\sigma_{px}/f$ in normalized units. That is the scale factor in
   the reprojection residual of [Ch. 06](06_sliding_window_vio.md).
@@ -72,7 +72,7 @@ This is OpenCV's `fisheye` model and Kalibr's `equidistant` [Kannala06]. TUM-VI
 Projection (distortion) has a closed form, but its inverse does not. Undistorting a pixel means
 solving $d(\bar{\mathbf{x}}) = \bar{\mathbf{x}}_d$ for $\bar{\mathbf{x}}$, either by fixed-point
 iteration or by a few Gauss–Newton steps starting from $\bar{\mathbf{x}} = \bar{\mathbf{x}}_d$.
-OpenCV's `cv::undistortPoints` and `cv::fisheye::undistortPoints` do this. Kestrel undistorts
+OpenCV's `cv::undistortPoints` and `cv::fisheye::undistortPoints` do this. Turkey undistorts
 **feature points only**, never whole images: it is cheaper, and it avoids resampling the image,
 which would blur the corners we track.
 
@@ -94,14 +94,14 @@ In pixels, $\mathbf{x}_2^\top\mathbf{F}\mathbf{x}_1 = 0$ with $\mathbf{F} = \mat
 (the **fundamental matrix**). Geometrically, a point in image 1 must appear somewhere on a *line*
 in image 2: $\boldsymbol\ell_2 = \mathbf{E}\bar{\mathbf{x}}_1$.
 
-Kestrel uses the constraint in two ways:
+Turkey uses the constraint in two ways:
 
 1. **Stereo match check.** For the calibrated stereo pair, $\mathbf{E}$ is known exactly from
    $\mathbf{T}_{C_RC_L} = \mathbf{T}_{BC_R}^{-1}\mathbf{T}_{BC_L}$. A left–right match is rejected if
    the right point lies more than a threshold from its epipolar line:
    $$d = \frac{|\bar{\mathbf{x}}_R^\top\mathbf{E}\bar{\mathbf{x}}_L|}{\sqrt{\ell_1^2 + \ell_2^2}}\cdot f
    \ \ > \ \tau_{\text{epi}}\ (\text{config: } \texttt{stereo\_epipolar\_threshold\_px}).$$
-   This works on **unrectified** images, so Kestrel never warps the IR frames.
+   This works on **unrectified** images, so Turkey never warps the IR frames.
 2. **Temporal outlier rejection.** Between consecutive frames the motion is unknown, so $\mathbf{F}$
    is estimated robustly with RANSAC ([Ch. 04](04_feature_tracking.md)). Features inconsistent with
    the dominant motion are discarded. Many of those lie on independently moving objects
@@ -136,7 +136,7 @@ and a sub-pixel matching accuracy of $\sigma_d = 0.25$ px:
 
 The consequence matters for design. Stereo gives excellent *metric scale* and *near* geometry,
 but far points constrain depth weakly. Far points still constrain **rotation** well. This is why
-Kestrel keeps far points but parameterizes them by inverse depth ([Ch. 06](06_sliding_window_vio.md)),
+Turkey keeps far points but parameterizes them by inverse depth ([Ch. 06](06_sliding_window_vio.md)),
 and why the dense map caps the integration range at ~5 m ([Ch. 10](10_volumetric_mapping.md)).
 
 ### 4.2 General two-view (and multi-view) triangulation: linear DLT
@@ -179,14 +179,14 @@ exact figures):
   This is a big advantage for visual–inertial odometry. The wide baseline (compared with ~50 mm on
   many RGB-D cameras) improves depth accuracy by the $\sigma_Z\propto 1/b$ law above.
 * **Hardware-synchronized IR pair.** Left and right frames carry the same timestamp, so stereo
-  matching needs no temporal interpolation. The capture monitor (`kestrel_capture`) verifies this.
+  matching needs no temporal interpolation. The capture monitor (`turkey_capture`) verifies this.
 * **Internal IMU** (accelerometer + gyroscope), time-stamped by the same device clock as the
   images. The camera–IMU time offset should be near zero. It still needs calibrating
   ([Ch. 03](03_imu_and_preintegration.md), [Furgale13]).
 * **An IR dot-pattern projector ("laser").** It adds texture so that the on-board stereo depth
   engine works on blank walls. **For tracking it is harmful.** The dots are rigidly attached to the
   *camera*, so features on them move with the camera and look perfectly static in the image. A
-  tracker that follows them estimates zero motion. Kestrel's options (see the capture launch file):
+  tracker that follows them estimates zero motion. Turkey's options (see the capture launch file):
   * projector **off**: clean images at full rate, with passive-stereo depth only;
   * **interleaved** mode: alternate frames with the projector on and off. Track on the "off"
     frames and map with the depth from the "on" frames, at half the effective tracking rate.
@@ -206,23 +206,23 @@ especially $\mathbf{T}_{BC}$. The hardware guide (`docs/hardware/`) gives the re
 
 ---
 
-## 7. In Kestrel
+## 7. In Turkey
 
 Lens models and rectification come from **OpenCV**. The rectified stereo model used by the
-estimator comes from **GTSAM**. Kestrel's `StereoRig` only does the frame bookkeeping between them.
+estimator comes from **GTSAM**. Turkey's `StereoRig` only does the frame bookkeeping between them.
 
 | Concept | Where |
 |---------|-------|
 | Radtan and equidistant (fisheye) lens models, iterative undistortion | OpenCV `projectPoints`/`undistortPoints` and `cv::fisheye::*` |
-| Stereo rectification ($\mathbf{R}_1,\mathbf{R}_2,\mathbf{P}_1,\mathbf{P}_2$) | OpenCV `stereoRectify` / `fisheye::stereoRectify`, called by `kestrel/sensors/stereo_rig.cpp` (M1) |
+| Stereo rectification ($\mathbf{R}_1,\mathbf{R}_2,\mathbf{P}_1,\mathbf{P}_2$) | OpenCV `stereoRectify` / `fisheye::stereoRectify`, called by `turkey/sensors/stereo_rig.cpp` (M1) |
 | Rectified pinhole + baseline, depth from disparity $z = f b / d$ | `gtsam::Cal3_S2Stereo`, `gtsam::StereoCamera::backproject`, via `StereoRig::triangulate()` (M1) |
 | Camera–IMU pose of the *rectified* left camera, $\mathbf{T}_{BL'} = \mathbf{T}_{BL}\,\mathbf{R}_1^\top$ | `StereoRig::bodyToRectifiedLeft()` (M1) |
 | Rectifying feature *points* instead of whole images | `StereoRig::rectifyLeft/Right`, `unrectifyLeft/Right` (M1) |
-| Tests: row alignment, round trip, triangulation vs. ground truth (EuRoC + fisheye) | `kestrel_core/test/test_stereo_rig.cpp` (M1) |
-| Stereo KLT matching + row check on rectified coordinates | `kestrel/frontend/`: **planned (M2)** |
+| Tests: row alignment, round trip, triangulation vs. ground truth (EuRoC + fisheye) | `turkey_core/test/test_stereo_rig.cpp` (M1) |
+| Stereo KLT matching + row check on rectified coordinates | `turkey/frontend/`: **planned (M2)** |
 | Multi-view triangulation, cheirality and reprojection checks | GTSAM smart stereo factors / `triangulatePoint3`: **planned (M3)** |
 | Camera parameters and extrinsics | `camera:` section of the YAML config (`config.hpp`, available now) |
-| Laser modes / capture settings | `kestrel_capture/launch/capture.launch.py` (M0) |
+| Laser modes / capture settings | `turkey_capture/launch/capture.launch.py` (M0) |
 
 ---
 

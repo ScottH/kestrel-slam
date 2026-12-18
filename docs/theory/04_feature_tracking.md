@@ -22,7 +22,7 @@ Two broad designs exist:
   follows the actual image patch frame to frame with sub-pixel accuracy. This is very fast and very
   accurate when motion between frames is small, which it is at 30 Hz with a global-shutter camera.
 
-Kestrel, like VINS-Mono, VINS-Fusion and OpenVINS, **tracks** for odometry. It computes ORB
+Turkey, like VINS-Mono, VINS-Fusion and OpenVINS, **tracks** for odometry. It computes ORB
 descriptors only on keyframes, for loop closure ([Ch. 08](08_place_recognition_and_loop_closure.md)).
 
 ---
@@ -77,7 +77,7 @@ The linearization is only valid for displacements smaller than about the window 
 larger motion, build an image **pyramid** in which each level halves the resolution. Solve at the
 coarsest level $L$, where a 40-pixel motion is only 5 pixels. Then propagate the estimate down,
 $\mathbf{d}^{L-1}_{\text{init}} = 2\,\mathbf{d}^{L}$, and refine at each finer level [Bouguet00].
-Kestrel defaults to 3 levels with a 21×21 window (`klt_pyramid_levels`, `klt_window_px`).
+Turkey defaults to 3 levels with a 21×21 window (`klt_pyramid_levels`, `klt_window_px`).
 
 ### 3.2 Forward–backward check
 
@@ -164,7 +164,7 @@ mechanisms handle this:
   older track's disk. Long tracks are the most valuable because they give the most parallax.
 * **Grid quotas** (optional). Split the image into cells and cap the number of features per cell.
 
-Kestrel also masks out regions flagged as dynamic ([Ch. 07](07_dynamic_objects.md)) and the
+Turkey also masks out regions flagged as dynamic ([Ch. 07](07_dynamic_objects.md)) and the
 image border.
 
 **Contrast.** IR images from the Gemini can be dark and low-contrast. **CLAHE** (contrast-limited
@@ -174,8 +174,8 @@ them.
 
 **Cost.** New corners are Shi–Tomasi corners (`goodFeaturesToTrack`: the smaller eigenvalue of
 the gradient structure tensor, a quality threshold, 3×3 non-maximum suppression, then the minimum
-distance). Computing the response is most of the work. Kestrel computes it in horizontal strips
-(`kestrel/frontend/corner_detector.hpp`): at 848×480 the whole-image version's intermediate float
+distance). Computing the response is most of the work. Turkey computes it in horizontal strips
+(`turkey/frontend/corner_detector.hpp`): at 848×480 the whole-image version's intermediate float
 images overflow a laptop's cache, and strips are 2.6× faster with the same corners. With
 `detect_half_resolution` the response is computed on the half-resolution pyramid level (already
 built for tracking) and the corners are refined at full resolution with `cornerSubPix`: another
@@ -186,7 +186,7 @@ average.
 
 ## 7. Stereo matching by tracking
 
-For each left feature, Kestrel runs LK from the left image into the **right** image, initialized
+For each left feature, Turkey runs LK from the left image into the **right** image, initialized
 at the left position shifted by a typical disparity. Then it applies:
 
 1. the forward–backward check (right → left),
@@ -198,18 +198,18 @@ stereo-inertial initialization is fast and has no scale ambiguity.
 
 ---
 
-## 8. In Kestrel
+## 8. In Turkey
 
 The image processing is **OpenCV** (`goodFeaturesToTrack`, `calcOpticalFlowPyrLK`,
-`findFundamentalMat`, `createCLAHE`). Kestrel's `FeatureTracker` is the policy around it.
+`findFundamentalMat`, `createCLAHE`). Turkey's `FeatureTracker` is the policy around it.
 
 | Concept | Where |
 |---------|-------|
-| `FeatureTracker`: CLAHE, pyramids, gyro-predicted KLT, forward–backward check, F-RANSAC on rectified coordinates, longest-first thinning, masks, stereo KLT + row check | `kestrel/frontend/feature_tracker.hpp` (M2) |
+| `FeatureTracker`: CLAHE, pyramids, gyro-predicted KLT, forward–backward check, F-RANSAC on rectified coordinates, longest-first thinning, masks, stereo KLT + row check | `turkey/frontend/feature_tracker.hpp` (M2) |
 | Output `FeatureFrame`: persistent ids, raw + rectified left/right pixels, GTSAM `StereoPoint2` | same header (M2) |
 | Per-frame statistics (losses by cause, detections, stereo matches, timings) | `FrontendStats` (M2) |
 | Parameters | `frontend:` section of the config |
-| Tests: sub-pixel accuracy, stereo disparity, gyro aid through a whip-pan, RANSAC vs. a moving patch | `kestrel_core/test/test_feature_tracker.cpp` (M2) |
+| Tests: sub-pixel accuracy, stereo disparity, gyro aid through a whip-pan, RANSAC vs. a moving patch | `turkey_core/test/test_feature_tracker.cpp` (M2) |
 | Real-data statistics + debug video | `run_frontend <euroc_root> <config> --video out.mp4` (M2) |
 
 > **Lessons from the tests.** (1) Points on a plane are *degenerate* for the fundamental

@@ -5,7 +5,7 @@ with outliers removed early. Theory: [ch. 04](../theory/04_feature_tracking.md).
 
 ## Code tour
 
-`kestrel/frontend/feature_tracker.hpp`, `FeatureTracker::track()`, in order:
+`turkey/frontend/feature_tracker.hpp`, `FeatureTracker::track()`, in order:
 1. **Predict** where each feature moves, from the gyro rotation between the frames
    (`R_prev_cur` from preintegration). Fast turns stay trackable.
 2. **Track** with pyramidal KLT (OpenCV `calcOpticalFlowPyrLK`), then the **forward-backward
@@ -23,8 +23,8 @@ stereo match.
 ## Run it
 
 ```bash
-/ws/install/kestrel_core/lib/kestrel_core/run_frontend /data/datasets/ci/tumvi_room1_40s \
-  /ws/src/kestrel_slam/kestrel_core/config/tumvi_512.yaml --video /data/results/frontend.mp4
+/ws/install/turkey_core/lib/turkey_core/run_frontend /data/datasets/ci/tumvi_room1_40s \
+  /ws/src/turkey_slam/turkey_core/config/tumvi_512.yaml --video /data/results/frontend.mp4
 ```
 
 It prints features per frame, the stereo match rate, track lengths and timing. The video shows

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Benchmark + regression report for Kestrel: runs every registered sequence the same way and
+"""Benchmark + regression report for Turkey: runs every registered sequence the same way and
 summarizes accuracy, robustness and timing in one table.
 
     # inside the dev container (docker compose run --rm shell ...):
@@ -15,7 +15,7 @@ summarizes accuracy, robustness and timing in one table.
 Inputs:
     tools/benchmarks.yaml            sequence registry + regression tolerances
     tools/regression_baseline.json   accepted reference results (committed)
-Outputs (under $KESTREL_RESULTS, default /data/results/regression):
+Outputs (under $TURKEY_RESULTS, default /data/results/regression):
     <name>/                          run_vio output per sequence (trajectories, loops, plots)
     reports/<date>_<commit>/report.md, summary.json
     latest.md                        copy of the newest report
@@ -65,9 +65,9 @@ from evaluate import evaluate  # noqa: E402
 from metrics import run_metrics  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-DATA = pathlib.Path(os.environ.get('KESTREL_DATA', '/data'))
-RESULTS = pathlib.Path(os.environ.get('KESTREL_RESULTS', str(DATA / 'results' / 'regression')))
-RUN_VIO = os.environ.get('RUN_VIO', '/ws/install/kestrel_core/lib/kestrel_core/run_vio')
+DATA = pathlib.Path(os.environ.get('TURKEY_DATA', '/data'))
+RESULTS = pathlib.Path(os.environ.get('TURKEY_RESULTS', str(DATA / 'results' / 'regression')))
+RUN_VIO = os.environ.get('RUN_VIO', '/ws/install/turkey_core/lib/turkey_core/run_vio')
 BASELINE = REPO / 'tools' / 'regression_baseline.json'
 BASELINE_CI = REPO / 'tools' / 'regression_baseline_ci.json'
 # Files that must be identical between two runs of the same input (determinism check).
@@ -311,9 +311,9 @@ def main() -> int:
             return 2
         sequences = [s for s in sequences if s['name'] in args.sequences]
 
-    # KESTREL_COMMIT overrides (git cannot resolve a worktree's .git link inside the container).
-    commit = os.environ.get('KESTREL_COMMIT') or git('rev-parse', '--short', 'HEAD')
-    dirty = not os.environ.get('KESTREL_COMMIT') and bool(git('status', '--porcelain'))
+    # TURKEY_COMMIT overrides (git cannot resolve a worktree's .git link inside the container).
+    commit = os.environ.get('TURKEY_COMMIT') or git('rev-parse', '--short', 'HEAD')
+    dirty = not os.environ.get('TURKEY_COMMIT') and bool(git('status', '--porcelain'))
     rows, skipped = [], []
     # 1. Every run (sequence, CI repeat, start frame) is independent: run them `--jobs` at a time.
     if not args.skip_run:
@@ -398,7 +398,7 @@ def main() -> int:
 
     m = meta['machine']
     report = [
-        f"# Kestrel {'CI ' if args.ci else ''}regression report — {now:%Y-%m-%d %H:%M}",
+        f"# Turkey {'CI ' if args.ci else ''}regression report — {now:%Y-%m-%d %H:%M}",
         '',
         f"Commit `{meta['commit']}` · {m['cpu']} ({m['cores']} cores, {m['arch']}) · "
         f"baseline: `{baseline['commit'] if baseline else 'none'}`"

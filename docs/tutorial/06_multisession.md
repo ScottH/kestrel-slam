@@ -7,7 +7,7 @@ continue in the same map frame. Theory: [ch. 08 §7](../theory/08_place_recognit
 
 | Piece | Where |
 |-------|-------|
-| The map file: keyframes (pose, ORB, 3-D points, persistence state), pose-graph edges, sessions; versioned, gzip | `kestrel/map/keyframe_map.hpp` |
+| The map file: keyframes (pose, ORB, 3-D points, persistence state), pose-graph edges, sessions; versioned, gzip | `turkey/map/keyframe_map.hpp` |
 | Load as a fixed prior (default) or refinable | `LoopCloser::loadMap()` |
 | Relocalize: **two verified matches at least 1 s apart that agree** on map ← odom; only then does `map → odom` exist | `LoopCloser::tryRelocalize()` |
 | Join the map: the session's keyframes are inserted already in the map frame | `tryRelocalize()` |
@@ -16,12 +16,12 @@ continue in the same map frame. Theory: [ch. 08 §7](../theory/08_place_recognit
 ## Run it
 
 ```bash
-R=/ws/install/kestrel_core/lib/kestrel_core/run_vio
-C=/ws/src/kestrel_slam/kestrel_core/config/tumvi_512.yaml
+R=/ws/install/turkey_core/lib/turkey_core/run_vio
+C=/ws/src/turkey_slam/turkey_core/config/tumvi_512.yaml
 $R /data/datasets/tumvi/room1_512_16 $C /data/results/s1 --save-map /data/maps/room1.yml.gz
 $R /data/datasets/tumvi/room2_512_16 $C /data/results/s2 --load-map /data/maps/room1.yml.gz
 grep relocalized /data/results/s2/run_stats.json
-/ws/src/kestrel_slam/tools/relocalization_report.py
+/ws/src/turkey_slam/tools/relocalization_report.py
 ```
 
 ## What you should see

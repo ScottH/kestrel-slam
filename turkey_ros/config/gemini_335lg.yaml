@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Orbbec Gemini 335L / 335Lg at 848x480 @ 30 Hz, IMU at 200 Hz.
+#
+# The camera intrinsics and extrinsics below are NOMINAL placeholders (95 mm baseline, ideal
+# pinhole). Real values come from one of:
+#   1. the driver's factory calibration (camera_info + TF), which the ROS node will read
+#      automatically from M9 on, or
+#   2. a Kalibr calibration (recommended for best accuracy) — see docs/hardware/capture_guide.md
+#      for how to record the calibration sequences.
+# Run `turkey_info <this file>` to see every resolved value, including defaults.
+
+camera:
+  model: pinhole-radtan
+  width: 848
+  height: 480
+  rate_hz: 30
+  left:  { fx: 430.0, fy: 430.0, cx: 424.0, cy: 240.0, distortion: [0.0, 0.0, 0.0, 0.0] }
+  right: { fx: 430.0, fy: 430.0, cx: 424.0, cy: 240.0, distortion: [0.0, 0.0, 0.0, 0.0] }
+  T_imu_left:  [1, 0, 0, 0.0,    0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1]
+  T_imu_right: [1, 0, 0, 0.095,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1]
+  time_offset_s: 0.0
+
+imu:
+  # Conservative values for a consumer MEMS IMU; refine with an Allan-variance recording
+  # (scenario:=calib_imu in the capture tool).
+  accel_noise_density: 0.08
+  gyro_noise_density: 0.004
+  accel_random_walk: 0.002
+  gyro_random_walk: 4.0e-5
+  rate_hz: 200
+
+estimator:
+  # A keyframe at most every 0.2 s (default 0.1): handheld / ground-robot speeds do not need
+  # more, and each keyframe costs a smoother update plus loop-closure and voxel work. On the
+  # office2 recording live on a 4-core laptop: 9 % → 2.5 % frames dropped, same end-point error
+  # (docs/performance.md). The EuRoC / TUM-VI configs keep 0.1: fast drone motion (MH_04/05)
+  # needs it.
+  keyframe_interval_s: 0.2
+  # The estimator on its own thread while the front end tracks the next frame (feedback one frame
+  # late, still deterministic). office2 live on the laptop: worker 16.9 → 14.5 ms / frame; the
+  # margin a slower board (Jetson) needs. Off in the dataset configs (docs/performance.md §5).
+  pipelined: true
+
+frontend:
+  # New corners from the half-resolution pyramid level, refined at full resolution: detection
+  # 8.2 → 2.6 ms / frame on a 4-core laptop; office loops end 0.10 m from the start either way
+  # (docs/performance.md).
+  detect_half_resolution: true
+  max_features: 200
+  use_clahe: true     # IR images are often low-contrast
+
+loop_closure:
+  vocabulary_path: /data/vocabulary/turkey_orb_k10L5.fbow   # train_vocabulary (M5)
+  # Map keyframes by motion (docs/performance.md §7): of the estimator's keyframes (every 0.2 s),
+  # only those 0.15 m or 10° from the last map keyframe go to loop closure / persistence /
+  # voxels (at most 2 s apart). EuRoC + TUM-VI: 49 % fewer map keyframes, 33 % less wall time,
+  # final ATE +7 % (0.030 → 0.032 m); big office loop: same loop closures, end-to-start as good.
+  map_keyframe_min_distance_m: 0.15
+  map_keyframe_min_angle_deg: 10.0
+  map_keyframe_max_interval_s: 2.0
+  # Local loop search once localized (docs/performance.md §8–9): candidates within 5 m and 90° of
+  # view, a global query every 10th. Office loop: place recognition 84 → 18 s; datasets −14 %
+  # wall time, ATE identical.
+  local_search_radius_m: 5.0
+
+mapping:
+  # Voxel scans by motion (docs/performance.md §7): integrate once moved 1 m or turned 20°
+  # (still at most every 0.5 s, and at least every 2 s so a still camera keeps watching for
+  # changes). Scans overlap heavily at 5 m range: EuRoC V1_02 vs its laser scan 38 % fewer scans,
+  # precision 92.7 → 93.5 %, completeness 38.0 → 36.8 %; no false changes in unchanged scenes.
+  voxel_min_distance_m: 1.0
+  voxel_min_angle_deg: 20.0
+  voxel_max_interval_s: 2.0
+  max_integration_range_m: 5.0   # passive-stereo depth is noisy beyond ~5 m at 95 mm baseline

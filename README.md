@@ -1,4 +1,6 @@
-# Kestrel SLAM
+# Turkey SLAM
+
+*Formerly Kestrel SLAM.* <!-- LEGACY-NAME -->
 
 **Stereo-inertial SLAM for ROS 2 with loop closure and lifelong mapping in changing environments,
 built for the Orbbec Gemini 335L / 335Lg and written as teaching code.**
@@ -37,7 +39,7 @@ docker compose run --rm shell     # interactive shell with all tools
 ### Watch it run (Foxglove)
 
 `run_vio … --foxglove` streams the SLAM internals live (open `ws://<machine>:8765` in Foxglove),
-`--mcap run.mcap` records them. `kestrel_map_view map.yml.gz` turns a saved map into an MCAP
+`--mcap run.mcap` records them. `turkey_map_view map.yml.gz` turns a saved map into an MCAP
 file (sessions, loop closures, voxels, grid) to open in Foxglove without running anything. See
 [docs/visualization.md](docs/visualization.md).
 
@@ -66,7 +68,7 @@ Open the folder and choose **Reopen in Container** (Dev Containers extension).
 
 ## Learning from this repository
 
-Kestrel is meant to be read as well as run:
+Turkey is meant to be read as well as run:
 
 1. [docs/tutorial/](docs/tutorial/README.md): from theory into the code and onto data, one chapter
    per module, with commands, expected numbers, experiments and the lessons learned. Start with
@@ -84,10 +86,10 @@ Kestrel is meant to be read as well as run:
 
 | Path | What |
 |------|------|
-| `kestrel_core/` | The SLAM library: pure C++17, no ROS dependency, unit-tested |
-| `kestrel_ros/` | ROS 2 node (adapter between ROS messages and the library) |
-| `kestrel_interfaces/` | ROS 2 interfaces: `Status` message, save/load/reset map services |
-| `kestrel_capture/` | Rosbag recorder + live data-quality monitor for the Gemini 335Lg |
+| `turkey_core/` | The SLAM library: pure C++17, no ROS dependency, unit-tested |
+| `turkey_ros/` | ROS 2 node (adapter between ROS messages and the library) |
+| `turkey_interfaces/` | ROS 2 interfaces: `Status` message, save/load/reset map services |
+| `turkey_capture/` | Rosbag recorder + live data-quality monitor for the Gemini 335Lg |
 | `docker/`, `compose.yaml` | Container images and services |
 | `docs/` | Dev plan, theory chapters, references, hardware guides |
 

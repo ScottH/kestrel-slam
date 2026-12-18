@@ -1,12 +1,12 @@
 // Open this repository in VS Code and choose "Reopen in Container": you get the full toolchain
 // (ROS 2 Jazzy, Eigen/OpenCV/Ceres, clangd, gdb) without installing anything on the host.
 {
-  "name": "Kestrel SLAM",
+  "name": "Turkey SLAM",
   "dockerComposeFile": ["../compose.yaml"],
   "service": "shell",
-  "workspaceFolder": "/ws/src/kestrel_slam",
+  "workspaceFolder": "/ws/src/turkey_slam",
   "overrideCommand": true,
-  "remoteUser": "kestrel",
+  "remoteUser": "turkey",
   "customizations": {
     "vscode": {
       "extensions": [
@@ -17,8 +17,8 @@
         "redhat.vscode-yaml"
       ],
       "settings": {
-        // colcon writes compile_commands.json per package; clangd finds kestrel_core's here.
-        "clangd.arguments": ["--compile-commands-dir=/ws/build/kestrel_core", "--header-insertion=never"],
+        // colcon writes compile_commands.json per package; clangd finds turkey_core's here.
+        "clangd.arguments": ["--compile-commands-dir=/ws/build/turkey_core", "--header-insertion=never"],
         "C_Cpp.intelliSenseEngine": "disabled"
       }
     }

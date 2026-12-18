@@ -95,7 +95,7 @@ def main() -> int:
     by_name = {s['name']: s for s in registry['sequences']}
     pairs = [(*p.split(':'), []) for p in args.pairs] if args.pairs else \
         [(p['map'], p['query'], p.get('query_options', [])) for p in registry['relocalization']]
-    commit = os.environ.get('KESTREL_COMMIT') or rr.git('rev-parse', '--short', 'HEAD')
+    commit = os.environ.get('TURKEY_COMMIT') or rr.git('rev-parse', '--short', 'HEAD')
     now = datetime.datetime.now()
     root = rr.RESULTS.parent / 'relocalization' / f"{now:%Y%m%d_%H%M%S}_{commit}"
 
@@ -148,7 +148,7 @@ def main() -> int:
     def f(v, p='{:.3f}'):
         return '–' if v is None else p.format(v)
 
-    lines = [f'# Kestrel relocalization report — {now:%Y-%m-%d %H:%M}', '',
+    lines = [f'# Turkey relocalization report — {now:%Y-%m-%d %H:%M}', '',
              f'Commit `{commit}`. Map built from the first sequence (`run_vio --save-map`), '
              'held fixed; the second relocalizes in it (`--load-map`).', '',
              '| Map | Query | First mapped view [s] | Relocalized after [s] | after first view [s] | '

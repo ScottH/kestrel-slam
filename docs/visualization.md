@@ -1,6 +1,6 @@
-# Visualizing Kestrel in Foxglove
+# Visualizing Turkey in Foxglove
 
-Kestrel streams its internals through the [Foxglove SDK](https://github.com/foxglove/foxglove-sdk)
+Turkey streams its internals through the [Foxglove SDK](https://github.com/foxglove/foxglove-sdk)
 (MIT), so you can **watch a run live** or **record it to an MCAP file** and scrub through it
 later. No ROS is needed: the messages use Foxglove's built-in types.
 
@@ -8,25 +8,25 @@ later. No ROS is needed: the messages use Foxglove's built-in types.
 
 With the ROS node (`docker compose run --rm slam foxglove:=true`, or `--bag`), the node's ROS
 topics reach Foxglove through `foxglove_bridge`: map, voxels, changes, path, pose graph,
-landmarks and `~/status`. Import `tools/foxglove/kestrel_ros_layout.json` for them; see
+landmarks and `~/status`. Import `tools/foxglove/turkey_ros_layout.json` for them; see
 [ros.md](ros.md) §5. The rest of this page describes `run_vio`'s own, more detailed stream:
 features in the image, the window factor graph, and ground-truth error.
 
 ## A saved map
 
-`kestrel_map_view` shows a saved map (`save_map` / `mapping.save_path`) without a camera, a bag or
+`turkey_map_view` shows a saved map (`save_map` / `mapping.save_path`) without a camera, a bag or
 ROS. Use it to look at a map after a session, or to compare two maps (e.g. before and after a
 session extended it).
 
 ```bash
-export KESTREL_DATA_DIR=~/code/kestrel_slam/data
+export TURKEY_DATA_DIR=~/code/turkey_slam/data
 docker compose run --rm shell \
-  /ws/install/kestrel_core/lib/kestrel_core/kestrel_map_view /data/maps/bigoffice.yml.gz \
-  --config /ws/src/kestrel_slam/kestrel_ros/config/gemini_335lg.yaml
+  /ws/install/turkey_core/lib/turkey_core/turkey_map_view /data/maps/bigoffice.yml.gz \
+  --config /ws/src/turkey_slam/turkey_ros/config/gemini_335lg.yaml
 ```
 
 This writes `/data/maps/bigoffice.yml.gz.mcap` (change it with `--mcap FILE`). Open the file in
-Foxglove (**Open local file**) and import **`tools/foxglove/kestrel_map_layout.json`**. Add
+Foxglove (**Open local file**) and import **`tools/foxglove/turkey_map_layout.json`**. Add
 `--serve [--port 8765]` to also serve the map on `ws://<machine>:8765` until Ctrl-C; it is sent
 again every 2 s, so a client can connect at any time. Pass the same `--config` the map was made
 with: the camera extrinsics place the map points, and `mapping` gives the voxel size and the
@@ -46,12 +46,12 @@ changed, keep their pose but show no points.
 ## Live
 
 ```bash
-export KESTREL_DATA_DIR=~/code/kestrel_slam/data
+export TURKEY_DATA_DIR=~/code/turkey_slam/data
 docker compose run --rm build
 docker compose run --rm shell \
-  /ws/install/kestrel_core/lib/kestrel_core/run_vio \
+  /ws/install/turkey_core/lib/turkey_core/run_vio \
   /data/datasets/tumvi/room1_512_16 \
-  /ws/src/kestrel_slam/kestrel_core/config/tumvi_512.yaml \
+  /ws/src/turkey_slam/turkey_core/config/tumvi_512.yaml \
   /data/results/live --foxglove --rate 1.0
 ```
 
@@ -67,7 +67,7 @@ a few hundred MB.
 
 ## Layout
 
-Import **`tools/foxglove/kestrel_layout.json`** (Layouts → Import from file). It sets up:
+Import **`tools/foxglove/turkey_layout.json`** (Layouts → Import from file). It sets up:
 
 | Panel | Shows |
 |---|---|
@@ -117,15 +117,15 @@ settings and pick the topic from the table above. Every message path for plots i
 | `/groundtruth/path` | `foxglove.PosesInFrame` | aligned to the first estimated pose |
 | `/vio/landmarks` | `foxglove.PointCloud` | x, y, z, id; at keyframes |
 | `/vio/camera` | `foxglove.SceneUpdate` | frustum, frame-locked to `camera_left` |
-| `/vio/stats` | JSON (`kestrel.FrameStats`) | numbers for plots (incl. `loops`) |
+| `/vio/stats` | JSON (`turkey.FrameStats`) | numbers for plots (incl. `loops`) |
 | `/vio/factors` | `foxglove.SceneUpdate` | window factor graph, at keyframes |
-| `/vio/factor_stats` | JSON (`kestrel.FactorStats`) | factor counts by type |
+| `/vio/factor_stats` | JSON (`turkey.FactorStats`) | factor counts by type |
 | `/slam/graph` | `foxglove.SceneUpdate` | pose graph: nodes, odometry edges, loop closures (frame `map`) |
 | `/slam/path` | `foxglove.PosesInFrame` | loop-corrected keyframe path (frame `map`) |
 | `/map/voxels` | `foxglove.PointCloud` | occupied voxel centres, x y z + red green blue alpha (frame `map`), every ~2 s |
 | `/map/grid` | `foxglove.Grid` | 2-D occupancy, float `occupancy` 0 / 1 / NaN (frame `map`, at floor height) |
 | `/map/changes` | `foxglove.SceneUpdate` | one cube per confirmed change, lifetime 2 min |
 | `/map/points` | `foxglove.PointCloud` | sparse map points, x y z + `persistence` (0–1) |
-| `/map/stats` | JSON (`kestrel.MapStats`) | voxels, scans, integration ms, changes, rebuilds, map points |
-| `/map/sessions` | `foxglove.SceneUpdate` | `kestrel_map_view` only: one path per session (own colour, name label) and the loop edges (frame `map`) |
+| `/map/stats` | JSON (`turkey.MapStats`) | voxels, scans, integration ms, changes, rebuilds, map points |
+| `/map/sessions` | `foxglove.SceneUpdate` | `turkey_map_view` only: one path per session (own colour, name label) and the loop edges (frame `map`) |
 | `/log` | `foxglove.Log` | estimator messages |

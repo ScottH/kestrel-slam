@@ -117,7 +117,7 @@ def main() -> int:
     registry = yaml.safe_load((rr.REPO / 'tools' / 'benchmarks.yaml').read_text())
     by_name = {s['name']: s for s in registry['sequences']}
     cfg = registry['voxels']
-    commit = os.environ.get('KESTREL_COMMIT') or rr.git('rev-parse', '--short', 'HEAD')
+    commit = os.environ.get('TURKEY_COMMIT') or rr.git('rev-parse', '--short', 'HEAD')
     now = datetime.datetime.now()
     root = args.skip_run or rr.RESULTS.parent / 'voxels' / f"{now:%Y%m%d_%H%M%S}_{commit}"
     voxel = 0.05
@@ -152,7 +152,7 @@ def main() -> int:
         r.update(map=p['map'], query=p['query'])
         rows['static'].append(r)
 
-    lines = [f'# Kestrel voxel-map report — {now:%Y-%m-%d %H:%M}', '', f'Commit `{commit}`.', '',
+    lines = [f'# Turkey voxel-map report — {now:%Y-%m-%d %H:%M}', '', f'Commit `{commit}`.', '',
              '## Accuracy against a laser scan', '',
              '| Sequence | Occupied voxels | Precision (≤ 10 cm) | Median distance [m] | '
              'Completeness (≤ 10 cm) | Scans | Rebuilds | Last integration [ms] |',

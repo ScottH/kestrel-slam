@@ -2,7 +2,7 @@
 
 > **Why this chapter exists.** The sparse map of features is excellent for *localization* but
 > useless for *navigation*: a planner needs to know which space is free and which is blocked.
-> Kestrel therefore also builds a **dense volumetric map** from the camera's depth images, and
+> Turkey therefore also builds a **dense volumetric map** from the camera's depth images, and
 > because the environment changes, the map must be able to *un-learn* obstacles that were moved
 > away and report where changes happened.
 
@@ -63,7 +63,7 @@ statement that *no observation history makes us more than 97% sure*, which is th
 say about a world that changes. It also bounds the dynamic range, which allows compact storage.
 
 The clamping bounds set a trade-off. Tighter bounds react faster to change but are more easily
-disturbed by noise and by people walking through ([Ch. 07](07_dynamic_objects.md)). Kestrel
+disturbed by noise and by people walking through ([Ch. 07](07_dynamic_objects.md)). Turkey
 starts from OctoMap's values and exposes them for tuning.
 
 ---
@@ -88,13 +88,13 @@ refinements matter:
   priority, and apply each voxel's update once. Otherwise near-camera voxels get absurdly many
   updates (OctoMap does the same).
 * **Range limit.** Stereo depth noise grows as $Z^2$ ([Ch. 02](02_cameras_and_stereo.md) §4.1).
-  Beyond `max_integration_range_m` (default 5 m), Kestrel only clears free space up to the limit
+  Beyond `max_integration_range_m` (default 5 m), Turkey only clears free space up to the limit
   and does not insert the endpoint.
 
 The cost per keyframe is roughly (number of rays) × (voxels per ray). With a 4× subsampled 848×480
 depth image (~25 k rays) and up to 100 voxels per ray, that is a few million voxel visits.
 
-Two more refinements came out of Kestrel's tests (M8):
+Two more refinements came out of Turkey's tests (M8):
 
 * **One ray per endpoint voxel** ("discrete" update). Far away, many pixels end in the same voxel.
   Merging endpoints first and casting one ray per voxel cut a realistic 25 k-point scan from
@@ -103,7 +103,7 @@ Two more refinements came out of Kestrel's tests (M8):
   affordable, and §10 lists the levers.
 * **Stop clearing short of the surface.** A ray that grazes the floor far away passes through
   floor voxels right next to where it ends and "confirms" them free. Seen head-on in the next
-  session, they "appear": a false change. Kestrel's rays clear free space only up to two voxels
+  session, they "appear": a false change. Turkey's rays clear free space only up to two voxels
   before their endpoint. In the synthetic test this removed every false change.
 
 ---
@@ -156,7 +156,7 @@ re-evaluated.
 On real stereo data, hysteresis and dwell alone left thousands of false changes between two
 recordings of the same room. Depth noise of 6–10 cm at 1–2 m, plus 2–3 cm of cross-session pose
 error, shift every surface by about a voxel, so the front of a wall "appears" and the back
-"disappears". The shift is *systematic*, so a dwell time cannot remove it. Kestrel therefore asks
+"disappears". The shift is *systematic*, so a dwell time cannot remove it. Turkey therefore asks
 the neighbourhood (`change_neighborhood_m`, 15 cm):
 
 * **appeared** only if no *established* surface (occupied for more than 30 s) was within the
@@ -184,7 +184,7 @@ anything above the robot:
 
 The floor itself must not count as an obstacle. That is why $z_{\min}$ sits a few centimetres
 above the floor. With stereo depth, the floor is not a sheet but a *slab* about 15 cm thick (EuRoC
-V1). Kestrel takes the busiest low layer as the floor and climbs to the top of the slab (the
+V1). Turkey takes the busiest low layer as the floor and climbs to the top of the slab (the
 highest consecutive layer with at least a quarter of the peak), and starts the band above that.
 Starting from the slab's centre put the floor's upper layers into the band, and the whole grid
 turned black.
@@ -199,7 +199,7 @@ options:
 
 1. **Rebuild:** keep a subsampled point cloud per keyframe in its *own* camera frame, and when the
    pose graph moves keyframes significantly, clear the map and re-integrate all clouds with the
-   new poses. This is simple and exact, and Kestrel's choice, run in a background thread.
+   new poses. This is simple and exact, and Turkey's choice, run in a background thread.
 2. **De-integration:** subtract a keyframe's old contribution and re-add it at the new pose, as
    done for TSDF fusion in BundleFusion. This is cheaper per correction but needs to remember
    each update.
@@ -247,7 +247,7 @@ loop-closure thread for 9 s (24 s on a laptop). Two ways out:
   corrects, so nothing is re-integrated. Clean, but change detection then has to compare voxels
   *across* submaps (a session's new scans against older submaps covering the same space), and
   the per-scan integration cost (set by the rays, not by the map's size) does not change.
-* **Slicing** (Kestrel): keep one map, but build its replacement gradually. On a large correction
+* **Slicing** (Turkey): keep one map, but build its replacement gradually. On a large correction
   a fresh, empty octree is started; at every keyframe one stored scan is re-integrated into it at
   its corrected pose (`voxel_rebuild_scans_per_keyframe`). The current map meanwhile keeps
   serving the grid, change detection and new scans, which are also re-integrated in turn. Once
@@ -269,29 +269,29 @@ on the roadmap for what slicing cannot do: unloading distant parts of a very lar
 | Handling change | natural with clamping | weights must be capped or decayed |
 | Cost | lower | higher (weighted averages near surfaces) |
 
-Kestrel's goals are navigation and change detection, so it uses occupancy. A TSDF layer for
+Turkey's goals are navigation and change detection, so it uses occupancy. A TSDF layer for
 meshing could be added later.
 
 ---
 
-## 10. In Kestrel
+## 10. In Turkey
 
 Library: **OctoMap** [Hornung13] (Ubuntu's `liboctomap-dev`) for log-odds, clamping, octree
-storage, ray keys and files. It uses an octree rather than the hashing of §5. Kestrel adds the
+storage, ray keys and files. It uses an octree rather than the hashing of §5. Turkey adds the
 policy.
 
 | Concept | Where |
 |---------|-------|
-| `VoxelMap` on OctoMap: discrete ray casting, short-of-surface clearing, clamped log-odds, range limit | `kestrel/mapping/voxel_map.hpp` |
+| `VoxelMap` on OctoMap: discrete ray casting, short-of-surface clearing, clamped log-odds, range limit | `turkey/mapping/voxel_map.hpp` |
 | Hysteresis + dwell state machine, appeared / disappeared events | `VoxelMap::integrate()` |
 | Depth from the stereo disparity (SGBM, shared with ch. 09), flying-pixel filter | `VoxelMap::cloudFromDisparity()`, `LoopCloser::updateVoxels()` |
 | 2-D grid with an estimated floor; ROS map_server files (`grid.pgm`/`.yaml`) | `VoxelMap::projectGrid()`, `saveMapServerGrid()` |
 | Rebuild after loop corrections (> 10 cm / 2°) | `VoxelMap::rebuild()`, `LoopCloser::maybeRebuildVoxels()` |
 | Voxel map saved with the keyframe map (`<map>.voxels.ot`), so changes are detected across sessions | `SlamSystem::saveMap()` / `loadMap()` |
-| Foxglove: `/map/voxels`, `/map/grid`, `/map/changes`, `/map/stats` and a top-down **Map** panel | `kestrel/viz/foxglove_visualizer.hpp`, `docs/visualization.md` |
+| Foxglove: `/map/voxels`, `/map/grid`, `/map/changes`, `/map/stats` and a top-down **Map** panel | `turkey/viz/foxglove_visualizer.hpp`, `docs/visualization.md` |
 | Tests: appeared/disappeared only in the box, dwell, clamping, across sessions, grid, rebuild, depth, timing | `test/test_voxel_map.cpp` |
 | Real data: accuracy vs. a laser scan, false change regions | `tools/voxel_report.py` (`docs/benchmarks.md`) |
-| ROS topics | `kestrel_ros` — **planned (M9)** |
+| ROS topics | `turkey_ros` — **planned (M9)** |
 | Parameters | `mapping.voxel_*`, `change_dwell_s`, `grid_*` |
 
 **Making it faster** (if 2 scans/s are not enough): coarser voxels (10 cm: roughly 4–8× faster), a

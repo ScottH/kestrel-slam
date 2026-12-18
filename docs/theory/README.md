@@ -1,14 +1,14 @@
-# Kestrel SLAM — Theory Notes
+# Turkey SLAM — Theory Notes
 
-This folder is the **textbook** that goes with the code. Kestrel is meant to be read as well as run,
-and every module in `kestrel_core` has a chapter here that explains *why* it works before
+This folder is the **textbook** that goes with the code. Turkey is meant to be read as well as run,
+and every module in `turkey_core` has a chapter here that explains *why* it works before
 `docs/tutorial/` explains *how the code does it*.
 
 Each chapter follows the same structure:
 
 1. **Intuition** — the idea in plain words, usually with a picture in your head.
 2. **Derivation** — the mathematics, with consistent notation (see below).
-3. **In Kestrel** — which module and milestone implements it (see [`../DEV_PLAN.md`](../DEV_PLAN.md)).
+3. **In Turkey** — which module and milestone implements it (see [`../DEV_PLAN.md`](../DEV_PLAN.md)).
    Most code is still *planned*. Those sections describe the design the code will follow.
 4. **Pitfalls** — the mistakes that cost real SLAM developers days.
 5. **Exercises** — small things to derive, compute or try. Several can be done with the unit tests
@@ -49,7 +49,7 @@ Prerequisites: linear algebra (eigen-decomposition, SVD, least squares), basic p
 
 ## Notation and conventions (used in every chapter and in the code)
 
-These match `kestrel_core/include/kestrel/config.hpp`. When a formula from a paper uses a
+These match `turkey_core/include/turkey/config.hpp`. When a formula from a paper uses a
 different convention, the chapter converts it and says so.
 
 | Symbol / rule | Meaning |

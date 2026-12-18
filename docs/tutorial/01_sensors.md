@@ -12,18 +12,18 @@ Theory: [ch. 01](../theory/01_lie_groups.md) (rotations on manifolds),
 
 | File | Read |
 |------|------|
-| `kestrel/imu/imu.hpp` | `ImuSample`; `makeImuParams()` turns the config's noise densities into GTSAM's `PreintegrationCombinedParams`; `integrateImu()` feeds samples between two times into a `PreintegratedCombinedMeasurements`, **interpolating** at both ends (midpoint rule) |
-| `kestrel/sensors/stereo_rig.hpp` | `StereoRig`: OpenCV rectification maps from the YAML calibration, `rectifyLeft()` for points, `triangulate()` for a rectified stereo pair, `bodyToRectifiedLeft()` (the extrinsic every factor uses) |
-| `kestrel/config.hpp` | `CameraConfig`, `ImuConfig`: every number documented, Kalibr units |
+| `turkey/imu/imu.hpp` | `ImuSample`; `makeImuParams()` turns the config's noise densities into GTSAM's `PreintegrationCombinedParams`; `integrateImu()` feeds samples between two times into a `PreintegratedCombinedMeasurements`, **interpolating** at both ends (midpoint rule) |
+| `turkey/sensors/stereo_rig.hpp` | `StereoRig`: OpenCV rectification maps from the YAML calibration, `rectifyLeft()` for points, `triangulate()` for a rectified stereo pair, `bodyToRectifiedLeft()` (the extrinsic every factor uses) |
+| `turkey/config.hpp` | `CameraConfig`, `ImuConfig`: every number documented, Kalibr units |
 
-Kestrel does not implement preintegration itself. GTSAM's (Forster et al.) is used as is, and
-Kestrel's part is feeding it correctly: timestamps, interpolation, units.
+Turkey does not implement preintegration itself. GTSAM's (Forster et al.) is used as is, and
+Turkey's part is feeding it correctly: timestamps, interpolation, units.
 
 ## Run it
 
 ```bash
-/ws/build/kestrel_core/test_imu          # preintegration vs. a ground-truth trajectory
-/ws/build/kestrel_core/test_stereo_rig   # rectification round trip, triangulation accuracy
+/ws/build/turkey_core/test_imu          # preintegration vs. a ground-truth trajectory
+/ws/build/turkey_core/test_stereo_rig   # rectification round trip, triangulation accuracy
 ```
 
 ## What you should see

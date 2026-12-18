@@ -25,8 +25,8 @@ jobs:
     env:
       # Quick regression test data (tools/make_ci_clip.py). To change the clip: publish a new
       # release asset, update both values, and regenerate tools/regression_baseline_ci.json.
-      CI_DATA_URL: https://github.com/ScottH/kestrel-slam/releases/download/ci-data-v1/kestrel_ci_data.tar.gz
-      CI_DATA_SHA256: 49e4442a6c188fc10157540562fd3651be9d0792f8bc08704b473a10e793aff5
+      CI_DATA_URL: https://github.com/ScottH/turkey-slam/releases/download/ci-data-v2/turkey_ci_data.tar.gz
+      CI_DATA_SHA256: a83f1b334a4b70628b130d534d47d377841d0221fb5360d539f8c5078574f6a0
     steps:
       - uses: actions/checkout@v4
 
@@ -38,7 +38,7 @@ jobs:
           context: .
           file: docker/Dockerfile
           target: dev
-          tags: kestrel/dev:jazzy
+          tags: turkey/dev:jazzy
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -51,7 +51,7 @@ jobs:
       - name: Format check
         run: |
           docker compose run --rm -T shell bash -c \
-            "cd /ws/src/kestrel_slam && find kestrel_core kestrel_ros \( -name '*.cpp' -o -name '*.hpp' \) \
+            "cd /ws/src/turkey_slam && find turkey_core turkey_ros \( -name '*.cpp' -o -name '*.hpp' \) \
              | xargs clang-format --dry-run --Werror"
 
       # Quick regression test: the real pipeline on a 40 s TUM-VI clip, run twice (must be
@@ -60,37 +60,37 @@ jobs:
         id: ci-data
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/kestrel_ci_data.tar.gz
-          key: kestrel-ci-data-${{ env.CI_DATA_SHA256 }}
+          path: ${{ runner.temp }}/turkey_ci_data.tar.gz
+          key: turkey-ci-data-${{ env.CI_DATA_SHA256 }}
 
       - name: Download regression test data
         if: steps.ci-data.outputs.cache-hit != 'true'
-        run: curl -fsSL --retry 3 -o "$RUNNER_TEMP/kestrel_ci_data.tar.gz" "$CI_DATA_URL"
+        run: curl -fsSL --retry 3 -o "$RUNNER_TEMP/turkey_ci_data.tar.gz" "$CI_DATA_URL"
 
       - name: Quick regression test
         run: |
-          echo "$CI_DATA_SHA256  $RUNNER_TEMP/kestrel_ci_data.tar.gz" | sha256sum -c -
-          data="$RUNNER_TEMP/kestrel_data"
-          mkdir -p "$data" && tar -xzf "$RUNNER_TEMP/kestrel_ci_data.tar.gz" -C "$data"
+          echo "$CI_DATA_SHA256  $RUNNER_TEMP/turkey_ci_data.tar.gz" | sha256sum -c -
+          data="$RUNNER_TEMP/turkey_data"
+          mkdir -p "$data" && tar -xzf "$RUNNER_TEMP/turkey_ci_data.tar.gz" -C "$data"
           # The container user (uid 1000) writes results into the bind-mounted data folder.
           chmod -R a+rwX "$data"
-          KESTREL_DATA_DIR="$data" docker compose run --rm -T -e KESTREL_COMMIT="${GITHUB_SHA::7}" \
-            shell /ws/src/kestrel_slam/tools/regression_report.py --ci
+          TURKEY_DATA_DIR="$data" docker compose run --rm -T -e TURKEY_COMMIT="${GITHUB_SHA::7}" \
+            shell /ws/src/turkey_slam/tools/regression_report.py --ci
 
-      # ROS node (M9): the clip as a Gemini-layout bag, replayed through kestrel_node, must give
+      # ROS node (M9): the clip as a Gemini-layout bag, replayed through turkey_node, must give
       # byte-identical results to run_vio; all topics published, TF tree sound, the grid loads in
       # Nav2's map_server (tools/ros_replay_check.py, docs/ros.md).
       - name: ROS replay check
         run: |
-          KESTREL_DATA_DIR="$RUNNER_TEMP/kestrel_data" docker compose run --rm -T shell \
-            /ws/src/kestrel_slam/tools/ros_replay_check.py
+          TURKEY_DATA_DIR="$RUNNER_TEMP/turkey_data" docker compose run --rm -T shell \
+            /ws/src/turkey_slam/tools/ros_replay_check.py
 
       # The same with the estimator on its own thread (estimator.pipelined): the node must order
       # the steps exactly as run_vio does, so the results are byte-identical too.
       - name: ROS replay check (pipelined estimator)
         run: |
-          KESTREL_DATA_DIR="$RUNNER_TEMP/kestrel_data" docker compose run --rm -T shell \
-            /ws/src/kestrel_slam/tools/ros_replay_check.py --set estimator.pipelined=true \
+          TURKEY_DATA_DIR="$RUNNER_TEMP/turkey_data" docker compose run --rm -T shell \
+            /ws/src/turkey_slam/tools/ros_replay_check.py --set estimator.pipelined=true \
             --out /data/results/ros_replay_check_pipelined
 
       - name: Upload regression report
@@ -99,8 +99,8 @@ jobs:
         with:
           name: regression-report
           path: |
-            ${{ runner.temp }}/kestrel_data/results/regression/ci/latest.md
-            ${{ runner.temp }}/kestrel_data/results/regression/ci/reports/
+            ${{ runner.temp }}/turkey_data/results/regression/ci/latest.md
+            ${{ runner.temp }}/turkey_data/results/regression/ci/reports/
           if-no-files-found: ignore
 
       - name: Upload ROS replay report
@@ -109,8 +109,8 @@ jobs:
         with:
           name: ros-replay-report
           path: |
-            ${{ runner.temp }}/kestrel_data/results/ros_replay_check/report.*
-            ${{ runner.temp }}/kestrel_data/results/ros_replay_check/*.log
-            ${{ runner.temp }}/kestrel_data/results/ros_replay_check_pipelined/report.*
-            ${{ runner.temp }}/kestrel_data/results/ros_replay_check_pipelined/*.log
+            ${{ runner.temp }}/turkey_data/results/ros_replay_check/report.*
+            ${{ runner.temp }}/turkey_data/results/ros_replay_check/*.log
+            ${{ runner.temp }}/turkey_data/results/ros_replay_check_pipelined/report.*
+            ${{ runner.temp }}/turkey_data/results/ros_replay_check_pipelined/*.log
           if-no-files-found: ignore

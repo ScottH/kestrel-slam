@@ -4,7 +4,7 @@
 Gemini 335L driver's output, so the ROS node can be tested before any camera recording exists.
 
     # inside the dev container (ROS sourced):
-    tools/asl_to_bag.py /data/datasets/ci/tumvi_room1_40s kestrel_core/config/tumvi_512.yaml \\
+    tools/asl_to_bag.py /data/datasets/ci/tumvi_room1_40s turkey_core/config/tumvi_512.yaml \\
         /data/bags/ci_tumvi_room1_40s
 
 Topics (camera name "camera", as recorded by tools' capture app):
@@ -85,7 +85,7 @@ def transform(parent: str, child: str, T: np.ndarray, ns: int) -> TransformStamp
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('dataset', type=pathlib.Path, help='folder containing mav0/')
-    ap.add_argument('config', type=pathlib.Path, help='Kestrel config (camera calibration)')
+    ap.add_argument('config', type=pathlib.Path, help='Turkey config (camera calibration)')
     ap.add_argument('output', type=pathlib.Path, help='bag folder to create')
     ap.add_argument('--max-frames', type=int, default=0)
     a = ap.parse_args()

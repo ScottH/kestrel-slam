@@ -7,7 +7,7 @@ Theory: [ch. 05](../theory/05_nonlinear_least_squares.md) (least squares, robust
 
 ## Code tour
 
-`kestrel/estimator/vio_estimator.hpp`, `VioEstimator`, built on GTSAM's
+`turkey/estimator/vio_estimator.hpp`, `VioEstimator`, built on GTSAM's
 `IncrementalFixedLagSmoother` (iSAM2 with a time window):
 
 | Function | Does |
@@ -19,15 +19,15 @@ Theory: [ch. 05](../theory/05_nonlinear_least_squares.md) (least squares, robust
 | `collectOutliers()` | after the solve, observations far off are reported to the front-end and their factors removed |
 | `covarianceInput()` | a snapshot for computing the keyframe covariance on another thread (`keyframe_covariance.hpp`) |
 
-`kestrel/odometry.hpp` (`VisualInertialOdometry`) wires the front-end and the estimator together.
+`turkey/odometry.hpp` (`VisualInertialOdometry`) wires the front-end and the estimator together.
 
 ## Run it
 
 ```bash
-R=/ws/install/kestrel_core/lib/kestrel_core/run_vio
-$R /data/datasets/tumvi/room1_512_16 /ws/src/kestrel_slam/kestrel_core/config/tumvi_512.yaml /data/results/r1
-/opt/evo/bin/python /ws/src/kestrel_slam/tools/evaluate.py /data/results/r1   # ATE / RPE
-/opt/evo/bin/python /ws/src/kestrel_slam/tools/metrics.py /data/results/r1    # drift, 4-DoF ATE, latency, memory
+R=/ws/install/turkey_core/lib/turkey_core/run_vio
+$R /data/datasets/tumvi/room1_512_16 /ws/src/turkey_slam/turkey_core/config/tumvi_512.yaml /data/results/r1
+/opt/evo/bin/python /ws/src/turkey_slam/tools/evaluate.py /data/results/r1   # ATE / RPE
+/opt/evo/bin/python /ws/src/turkey_slam/tools/metrics.py /data/results/r1    # drift, 4-DoF ATE, latency, memory
 ```
 
 ## What you should see

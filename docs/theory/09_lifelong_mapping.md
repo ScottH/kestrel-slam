@@ -1,6 +1,6 @@
 # 09 — Lifelong Mapping in Changing Environments
 
-> **Why this chapter exists.** This is Kestrel's main reason to exist. A map built on Monday
+> **Why this chapter exists.** This is Turkey's main reason to exist. A map built on Monday
 > describes Monday. By Friday pallets have moved, a shelf has been added, a door is open that was
 > closed. If the map still believes in Monday's pallet, the robot will try to localize against
 > features that no longer exist, or worse, against a pallet that now sits somewhere else. This
@@ -35,7 +35,7 @@ and combine a prior over $T$ with a sequence of noisy detect/miss observations, 
 
 ## 2. The model
 
-For one map feature (a map point in Kestrel):
+For one map feature (a map point in Turkey):
 
 * $T\ge0$: the unknown time at which the feature *vanishes*. Its prior has **survival function**
   $S(t) = P(T > t)$, with CDF $F(t) = 1 - S(t)$.
@@ -142,7 +142,7 @@ automatically.
 ## 4. Getting good observations: occluded versus gone
 
 The filter is only as good as its $y_i$. For each stored map point that *should* be in the
-current keyframe's view, Kestrel decides between **detected**, **missed** and **no observation**
+current keyframe's view, Turkey decides between **detected**, **missed** and **no observation**
 using geometry and the depth image:
 
 1. **Should it be visible?** Project the point (with the current, loop-corrected pose) into the
@@ -169,7 +169,7 @@ ones for too long.
 **Guided detection, not re-detection.** "Detected" must not mean "the feature detector happened
 to fire near the predicted pixel again". ORB's detector repeatability under a 10–15 cm viewpoint
 change was only about 50 %, so unchanged surfaces were "missed" 57 % of the time. That is far
-above any reasonable $P_M$, and static points were pruned within a few sessions. Kestrel instead
+above any reasonable $P_M$, and static points were pruned within a few sessions. Turkey instead
 computes the ORB descriptor *at the predicted position*, with the stored keypoint's orientation
 (corrected by the camera's roll change) and pyramid level (corrected by the change in distance).
 It compares that descriptor with the stored one. Measured miss rate on unchanged surfaces: **≈ 1 %**.
@@ -200,7 +200,7 @@ camera's own depth stream (the Gemini 335Lg has one) would close that gap.
   in the pose graph for consistency, but it will no longer cause false or failed relocalizations
   against a scene that no longer exists.
 * **New structure:** live keyframes over a changed area are added to the map as usual, so the map
-  *grows into* the new configuration. The next session localizes against the updated map. Kestrel
+  *grows into* the new configuration. The next session localizes against the updated map. Turkey
   marks a keyframe **changed** when many of the map points it checked were missed. Such keyframes
   are never culled, and the mark is saved with the map. (The first version forgot it on reload, and
   the next session culled the very keyframes that had re-mapped the changed area.)
@@ -231,7 +231,7 @@ The dense voxel map handles the same problem for *geometry* with a different too
 * **Memory management** [Labbe19]: RTAB-Map moves old locations between working and long-term
   memory to bound computation in large, long-running maps.
 
-The persistence filter fits Kestrel because it is per-feature, has $O(1)$ cost, rests on
+The persistence filter fits Turkey because it is per-feature, has $O(1)$ cost, rests on
 probability, and composes well with the others. Multiple experiences and periodic models are
 natural future extensions.
 
@@ -257,7 +257,7 @@ $h_\text{min} = 1.83$ m (6 ft) and no upper limit. Set $h_\text{max}$ to drop st
 height, for example skylights whose appearance changes with the weather.
 (`mapping.band_min_height_m`, `band_max_height_m`.)
 
-Heights need a **gravity-aligned** map frame. Kestrel's is: the VIO estimates roll and pitch
+Heights need a **gravity-aligned** map frame. Turkey's is: the VIO estimates roll and pitch
 from gravity, and the pose graph's attitude factors keep the map from tilting
 ([ch. 08](08_place_recognition_and_loop_closure.md) §6.2a). Height is then simply $z$ minus the
 floor.
@@ -278,7 +278,7 @@ trusted, and changes detected there are flagged *expected* rather than reported 
 Zones live next to the map (`<map>.zones.yaml`).
 
 **Proposing zones from data.** The voxel map records every change it confirms, so the map knows
-where it changes. Over several sessions, `kestrel_zones propose` divides the floor into 0.5 m
+where it changes. Over several sessions, `turkey_zones propose` divides the floor into 0.5 m
 cells and counts change events per cell per session. Cells that change often (≥ 2 events per
 session) and repeatedly (in ≥ 2 sessions) are grouped into 8-connected regions, and each region
 becomes the convex hull of its cells. A person reviews, names and edits the proposals; the tool
@@ -298,14 +298,14 @@ on your site first. If too little survives, tilt the camera up 10–20° or lowe
 
 ---
 
-## 7. In Kestrel
+## 7. In Turkey
 
 | Concept | Where |
 |---------|-------|
-| `PersistenceFilter` (log-space recursion, exponential prior, per-observation likelihoods) | `kestrel/mapping/persistence_filter.hpp` |
-| Visibility, depth (SGBM) occluded / seen-through / surface, guided ORB detection | `kestrel/mapping/persistence_observer.hpp` |
+| `PersistenceFilter` (log-space recursion, exponential prior, per-observation likelihoods) | `turkey/mapping/persistence_filter.hpp` |
+| Visibility, depth (SGBM) occluded / seen-through / surface, guided ORB detection | `turkey/mapping/persistence_observer.hpp` |
 | When to observe (≤ 10 s after a verified loop/relocalization), pruning, stale keyframes, culling, `changed` | `LoopCloser::updatePersistence()`, `exportMap()` |
-| Filter state, stale/changed flags, keypoint orientation/octave in the map file (v2) | `kestrel/map/keyframe_map.hpp` |
+| Filter state, stale/changed flags, keypoint orientation/octave in the map file (v2) | `turkey/map/keyframe_map.hpp` |
 | Tests: recursion vs. closed form (1e-14), §3.3 tables; multi-day scenario (removed objects, occlusion, culling) | `test/test_persistence.cpp`, `test/test_lifelong.cpp` |
 | Session chains on real data: false-prune rate, map size, relocalization | `tools/lifelong_report.py` (`docs/benchmarks.md`) |
 | Parameters | `mapping.persistence_*`, `stale_keyframe_fraction`, `cull_*`, `changed_fraction` |

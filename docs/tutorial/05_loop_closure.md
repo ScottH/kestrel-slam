@@ -6,12 +6,12 @@ Theory: [ch. 08](../theory/08_place_recognition_and_loop_closure.md).
 
 ## Code tour
 
-`kestrel/loop/loop_closer.hpp`, `LoopCloser` (its own thread live, inline offline):
+`turkey/loop/loop_closer.hpp`, `LoopCloser` (its own thread live, inline offline):
 
 | Step | Where |
 |------|-------|
 | ORB on each keyframe, sub-pixel stereo depth | `describe()` |
-| Bag-of-words (FBoW) query, normalized score, recent past excluded, temporal consistency | `detectLoop()`, `kestrel/loop/place_recognizer.hpp` |
+| Bag-of-words (FBoW) query, normalized score, recent past excluded, temporal consistency | `detectLoop()`, `turkey/loop/place_recognizer.hpp` |
 | Verification: ratio-tested matches, EPnP-RANSAC + LM refinement, ≥ 80 inliers, and the **covariance** of the result (per-point reprojection Jacobians weighted by stereo depth uncertainty, + 2 % of the loop length) | `verify()`, `loopNoise()` |
 | Uncertain loops (σ > 4 cm) are not used | `detectLoop()` |
 | iSAM2 pose graph: stiff odometry edges, **attitude factors** (roll/pitch held to gravity), the loop edge; a χ² check after optimizing removes inconsistent loops | `addOdometryNode()`, `addAttitude()`, `addLoopConstraint()` |
@@ -20,9 +20,9 @@ Theory: [ch. 08](../theory/08_place_recognition_and_loop_closure.md).
 ## Run it
 
 ```bash
-R=/ws/install/kestrel_core/lib/kestrel_core/run_vio
-$R /data/datasets/tumvi/room2_512_16 /ws/src/kestrel_slam/kestrel_core/config/tumvi_512.yaml /data/results/r2
-/ws/src/kestrel_slam/tools/analyze_loops.py /data/results/r2
+R=/ws/install/turkey_core/lib/turkey_core/run_vio
+$R /data/datasets/tumvi/room2_512_16 /ws/src/turkey_slam/turkey_core/config/tumvi_512.yaml /data/results/r2
+/ws/src/turkey_slam/tools/analyze_loops.py /data/results/r2
 ```
 
 `analyze_loops.py` checks every accepted loop against ground truth: its error, and whether that
@@ -48,7 +48,7 @@ robustness).
 ## Lessons
 
 * **A robust kernel can hide the loop you need most.** After 0.77 m of drift a genuine loop was a
-  15σ "outlier" to Cauchy. Kestrel keeps Gaussian loop edges, verifies strictly, and checks
+  15σ "outlier" to Cauchy. Turkey keeps Gaussian loop edges, verifies strictly, and checks
   consistency after optimizing.
 * **Metrics that alignment cannot fool.** A tilted map looked fine under SE(3) alignment. Only
   the 4-DoF ATE showed it (MH_02: 10.3 cm SLAM vs. 4.9 cm odometry), and attitude factors fixed

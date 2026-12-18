@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# Kestrel SLAM — everything runs in containers; the host only needs Docker.
+# Turkey SLAM — everything runs in containers; the host only needs Docker.
 #
 #   docker compose build                    # build the dev image (first time: ~10-15 min)
 #                                           #   DNS errors while building? use docker/scripts/build-image.sh
@@ -8,19 +8,19 @@
 #   docker compose run --rm test            # build + run all unit tests
 #   docker compose run --rm shell           # interactive shell with everything installed
 #   docker compose run --rm capture         # record a Gemini 335Lg rosbag (camera plugged in)
-#   docker compose run --rm slam            # Kestrel SLAM live (camera plugged in), or --bag <dir>
+#   docker compose run --rm slam            # Turkey SLAM live (camera plugged in), or --bag <dir>
 #   docker compose up foxglove              # visualize live topics at https://app.foxglove.dev
 #                                           #   (connect to ws://localhost:8765)
 #
 # Your user id is baked into the image so that files created in the bind-mounted source tree and
 # ./data are owned by you. If your uid is not 1000, export it first:
-#   export KESTREL_UID=$(id -u) KESTREL_GID=$(id -g); docker compose build
+#   export TURKEY_UID=$(id -u) TURKEY_GID=$(id -g); docker compose build
 #
 # Build artefacts live in named volumes (fast, and they keep the source tree clean). To start
 # from scratch:  docker compose down -v
 
-x-kestrel-common: &common
-  image: kestrel/dev:jazzy
+x-turkey-common: &common
+  image: turkey/dev:jazzy
   build:
     context: .
     dockerfile: docker/Dockerfile
@@ -30,17 +30,17 @@ x-kestrel-common: &common
     network: host
     args:
       ROS_DISTRO: jazzy
-      USER_UID: ${KESTREL_UID:-1000}
-      USER_GID: ${KESTREL_GID:-1000}
+      USER_UID: ${TURKEY_UID:-1000}
+      USER_GID: ${TURKEY_GID:-1000}
   volumes:
-    - .:/ws/src/kestrel_slam
-    - kestrel-build:/ws/build
-    - kestrel-install:/ws/install
-    - kestrel-log:/ws/log
-    - kestrel-ccache:/ws/.ccache
-    # rosbags, datasets, maps, vocabularies; point KESTREL_DATA_DIR elsewhere to share one data
-    # folder between checkouts/worktrees (e.g. export KESTREL_DATA_DIR=~/code/kestrel_slam/data)
-    - ${KESTREL_DATA_DIR:-./data}:/data
+    - .:/ws/src/turkey_slam
+    - turkey-build:/ws/build
+    - turkey-install:/ws/install
+    - turkey-log:/ws/log
+    - turkey-ccache:/ws/.ccache
+    # rosbags, datasets, maps, vocabularies; point TURKEY_DATA_DIR elsewhere to share one data
+    # folder between checkouts/worktrees (e.g. export TURKEY_DATA_DIR=~/code/turkey_slam/data)
+    - ${TURKEY_DATA_DIR:-./data}:/data
   # Host networking + shared IPC let ROS 2 (DDS) talk to nodes on the host or other containers
   # and the robot's network without port juggling.
   network_mode: host
@@ -52,11 +52,11 @@ x-kestrel-common: &common
 services:
   build:
     <<: *common
-    command: ["/ws/src/kestrel_slam/docker/scripts/build.sh"]
+    command: ["/ws/src/turkey_slam/docker/scripts/build.sh"]
 
   test:
     <<: *common
-    command: ["/ws/src/kestrel_slam/docker/scripts/test.sh"]
+    command: ["/ws/src/turkey_slam/docker/scripts/test.sh"]
 
   shell:
     <<: *common
@@ -73,22 +73,22 @@ services:
     stdin_open: true
     tty: true
     volumes:
-      - .:/ws/src/kestrel_slam
-      - kestrel-build:/ws/build
-      - kestrel-install:/ws/install
-      - kestrel-log:/ws/log
-      - kestrel-ccache:/ws/.ccache
-      - ${KESTREL_DATA_DIR:-./data}:/data
+      - .:/ws/src/turkey_slam
+      - turkey-build:/ws/build
+      - turkey-install:/ws/install
+      - turkey-log:/ws/log
+      - turkey-ccache:/ws/.ccache
+      - ${TURKEY_DATA_DIR:-./data}:/data
       - /dev:/dev
       - /run/udev:/run/udev:ro
     environment:
       ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
-      KESTREL_GRANT_USB: "2bc5"      # Orbbec USB vendor id
-      KESTREL_RUN_AS: kestrel
-    entrypoint: ["/usr/local/bin/kestrel-entrypoint", "/ws/src/kestrel_slam/docker/scripts/capture.sh"]
+      TURKEY_GRANT_USB: "2bc5"      # Orbbec USB vendor id
+      TURKEY_RUN_AS: turkey
+    entrypoint: ["/usr/local/bin/turkey-entrypoint", "/ws/src/turkey_slam/docker/scripts/capture.sh"]
     command: []
 
-  # Kestrel SLAM live with the camera (or a bag replay: `--bag /data/bags/<name>`). Extra
+  # Turkey SLAM live with the camera (or a bag replay: `--bag /data/bags/<name>`). Extra
   # arguments go to the launch file:
   #   docker compose run --rm slam foxglove:=true          # then open Foxglove, ws://localhost:8765
   #   docker compose run --rm slam --help
@@ -99,21 +99,21 @@ services:
     stdin_open: true
     tty: true
     volumes:
-      - .:/ws/src/kestrel_slam
-      - kestrel-build:/ws/build
-      - kestrel-install:/ws/install
-      - kestrel-log:/ws/log
-      - kestrel-ccache:/ws/.ccache
-      - ${KESTREL_DATA_DIR:-./data}:/data
+      - .:/ws/src/turkey_slam
+      - turkey-build:/ws/build
+      - turkey-install:/ws/install
+      - turkey-log:/ws/log
+      - turkey-ccache:/ws/.ccache
+      - ${TURKEY_DATA_DIR:-./data}:/data
       - /dev:/dev
       - /run/udev:/run/udev:ro
     environment:
       ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
       # `--bag` replays: private (default, random domain 50-99, this machine only) | <id> | shared
-      KESTREL_REPLAY_DOMAIN: ${KESTREL_REPLAY_DOMAIN:-private}
-      KESTREL_GRANT_USB: "2bc5"      # Orbbec USB vendor id
-      KESTREL_RUN_AS: kestrel
-    entrypoint: ["/usr/local/bin/kestrel-entrypoint", "/ws/src/kestrel_slam/docker/scripts/slam.sh"]
+      TURKEY_REPLAY_DOMAIN: ${TURKEY_REPLAY_DOMAIN:-private}
+      TURKEY_GRANT_USB: "2bc5"      # Orbbec USB vendor id
+      TURKEY_RUN_AS: turkey
+    entrypoint: ["/usr/local/bin/turkey-entrypoint", "/ws/src/turkey_slam/docker/scripts/slam.sh"]
     command: []
 
   # Browser-based visualization (no X11 needed): open https://app.foxglove.dev and connect to
@@ -123,7 +123,7 @@ services:
     command: ["ros2", "launch", "foxglove_bridge", "foxglove_bridge_launch.xml", "port:=8765"]
 
 volumes:
-  kestrel-build:
-  kestrel-install:
-  kestrel-log:
-  kestrel-ccache:
+  turkey-build:
+  turkey-install:
+  turkey-log:
+  turkey-ccache:

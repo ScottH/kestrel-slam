@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1.7
 # SPDX-License-Identifier: Apache-2.0
 #
-# Kestrel SLAM container images. Everything (compilers, ROS 2, Eigen/OpenCV/GTSAM, the Orbbec
+# Turkey SLAM container images. Everything (compilers, ROS 2, Eigen/OpenCV/GTSAM, the Orbbec
 # driver, evaluation tools) lives here, so the host only needs Docker.
 #
 # Stages
-#   base     ROS 2 Jazzy + the libraries kestrel_core needs (Eigen, OpenCV, GTSAM, yaml-cpp).
+#   base     ROS 2 Jazzy + the libraries turkey_core needs (Eigen, OpenCV, GTSAM, yaml-cpp).
 #   orbbec   builds the OrbbecSDK_ROS2 driver (pinned commit) into /opt/orbbec_ws.
 #   dev      base + driver + developer tools (gdb, clang-format, evo, foxglove bridge, ...).
 #            This is the image used by `docker compose run build|test|shell|capture`.
@@ -24,7 +24,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     RMW_IMPLEMENTATION=rmw_fastrtps_cpp
 
-# Build toolchain and the numerical / vision libraries used by kestrel_core.
+# Build toolchain and the numerical / vision libraries used by turkey_core.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean && apt-get update && apt-get install -y --no-install-recommends \
@@ -116,7 +116,7 @@ RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
 # ================================================================================================
 FROM orbbec AS dev
 ARG ROS_DISTRO
-ARG USERNAME=kestrel
+ARG USERNAME=turkey
 ARG USER_UID=1000
 ARG USER_GID=1000
 
@@ -142,25 +142,25 @@ RUN if id -u ubuntu >/dev/null 2>&1; then userdel -r ubuntu; fi \
  && usermod -aG plugdev,video,dialout ${USERNAME} \
  && echo "${USERNAME} ALL=(root) NOPASSWD:ALL" > /etc/sudoers.d/${USERNAME}
 
-COPY docker/entrypoint.sh /usr/local/bin/kestrel-entrypoint
+COPY docker/entrypoint.sh /usr/local/bin/turkey-entrypoint
 # Pre-create the workspace dirs owned by the user: named volumes mounted here inherit ownership.
 RUN mkdir -p /ws/src /ws/build /ws/install /ws/log /ws/.ccache /data \
  && chown -R ${USER_UID}:${USER_GID} /ws /data
 ENV ROS_DISTRO=${ROS_DISTRO} \
-    KESTREL_WS=/ws \
+    TURKEY_WS=/ws \
     CCACHE_DIR=/ws/.ccache
 USER ${USERNAME}
 WORKDIR /ws
-ENTRYPOINT ["/usr/local/bin/kestrel-entrypoint"]
+ENTRYPOINT ["/usr/local/bin/turkey-entrypoint"]
 CMD ["bash"]
 
 # ================================================================================================
 FROM dev AS builder
 USER root
-COPY . /ws/src/kestrel_slam
+COPY . /ws/src/turkey_slam
 RUN . /opt/ros/${ROS_DISTRO}/setup.sh && . /opt/orbbec_ws/install/setup.sh \
- && colcon build --merge-install --install-base /opt/kestrel/install \
-      --cmake-args -DCMAKE_BUILD_TYPE=Release -DKESTREL_BUILD_TESTS=OFF -DBUILD_TESTING=OFF
+ && colcon build --merge-install --install-base /opt/turkey/install \
+      --cmake-args -DCMAKE_BUILD_TYPE=Release -DTURKEY_BUILD_TESTS=OFF -DBUILD_TESTING=OFF
 
 # ================================================================================================
 FROM ros:${ROS_DISTRO}-ros-core AS runtime
@@ -183,8 +183,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       ros-${ROS_DISTRO}-gtsam \
       python3-psutil python3-tabulate python3-yaml
 COPY --from=orbbec /opt/orbbec_ws/install /opt/orbbec_ws/install
-COPY --from=builder /opt/kestrel/install /opt/kestrel/install
-COPY docker/entrypoint.sh /usr/local/bin/kestrel-entrypoint
-ENV ROS_DISTRO=${ROS_DISTRO} KESTREL_OVERLAY=/opt/kestrel/install
-ENTRYPOINT ["/usr/local/bin/kestrel-entrypoint"]
-CMD ["ros2", "launch", "kestrel_capture", "capture.launch.py"]
+COPY --from=builder /opt/turkey/install /opt/turkey/install
+COPY docker/entrypoint.sh /usr/local/bin/turkey-entrypoint
+ENV ROS_DISTRO=${ROS_DISTRO} TURKEY_OVERLAY=/opt/turkey/install
+ENTRYPOINT ["/usr/local/bin/turkey-entrypoint"]
+CMD ["ros2", "launch", "turkey_capture", "capture.launch.py"]

@@ -1,0 +1,321 @@
+{
+  "configById": {
+    "3D!ros": {
+      "cameraState": {
+        "distance": 8,
+        "perspective": true,
+        "phi": 55,
+        "thetaOffset": 45,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.1,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "followTf": "base_link",
+      "scene": {},
+      "transforms": {},
+      "topics": {
+        "/turkey/landmarks": {
+          "visible": true,
+          "pointSize": 3,
+          "colorMode": "flat",
+          "flatColor": "#30a0ffff"
+        },
+        "/turkey/path": {
+          "visible": true
+        },
+        "/turkey/pose_graph": {
+          "visible": true
+        },
+        "/turkey/pose": {
+          "visible": false
+        },
+        "/odom": {
+          "visible": true
+        },
+        "/turkey/voxels": {
+          "visible": false,
+          "pointSize": 6,
+          "pointShape": "square",
+          "colorMode": "colormap",
+          "colorMap": "turbo",
+          "colorField": "height",
+          "decayTime": 0
+        },
+        "/map": {
+          "visible": false,
+          "colorMode": "map",
+          "frameLocked": true
+        },
+        "/turkey/changes": {
+          "visible": true
+        }
+      },
+      "layers": {
+        "grid": {
+          "visible": true,
+          "layerId": "foxglove.Grid",
+          "frameId": "odom",
+          "size": 20,
+          "divisions": 20
+        }
+      }
+    },
+    "3D!rosmap": {
+      "cameraState": {
+        "distance": 25,
+        "perspective": false,
+        "phi": 0,
+        "thetaOffset": 0,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.1,
+        "far": 5000
+      },
+      "followMode": "follow-none",
+      "followTf": "map",
+      "scene": {},
+      "transforms": {},
+      "topics": {
+        "/map": {
+          "visible": true,
+          "colorMode": "map",
+          "frameLocked": true
+        },
+        "/turkey/voxels": {
+          "visible": true,
+          "pointSize": 6,
+          "pointShape": "square",
+          "colorMode": "colormap",
+          "colorMap": "turbo",
+          "colorField": "height",
+          "decayTime": 0
+        },
+        "/turkey/map_points": {
+          "visible": false,
+          "pointSize": 3,
+          "colorMode": "gradient",
+          "colorField": "persistence",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#ff3030ff",
+            "#30e060ff"
+          ]
+        },
+        "/turkey/changes": {
+          "visible": true
+        },
+        "/turkey/path": {
+          "visible": true
+        },
+        "/turkey/pose": {
+          "visible": true
+        }
+      },
+      "layers": {}
+    },
+    "Image!ir": {
+      "imageMode": {
+        "imageTopic": "/camera/left_ir/image_raw"
+      }
+    },
+    "Plot!timing": {
+      "title": "Timing [ms] (frame, front end, estimator, solve, latency)",
+      "paths": [
+        {
+          "value": "/turkey/status.frame_ms",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.frontend_ms",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.estimator_ms",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.solve_ms",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.latency_ms",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.queue_frames",
+          "enabled": false
+        },
+        {
+          "value": "/turkey/status.dropped_frames",
+          "enabled": false
+        },
+        {
+          "value": "/turkey/status.stale_frames",
+          "enabled": false
+        }
+      ]
+    },
+    "Plot!tracking": {
+      "title": "Tracking",
+      "paths": [
+        {
+          "value": "/turkey/status.tracked_features",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.landmarks_in_window",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.outliers",
+          "enabled": true
+        }
+      ]
+    },
+    "Plot!rosmap": {
+      "title": "Map (voxels, changes, persistence, loops)",
+      "paths": [
+        {
+          "value": "/turkey/status.occupied_voxels",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.changes_appeared",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.changes_disappeared",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.map_points_pruned",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.loops",
+          "enabled": true
+        }
+      ]
+    },
+    "StateTransitions!state": {
+      "paths": [
+        {
+          "value": "/turkey/status.initialized",
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/turkey/status.localized",
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/turkey/status.standstill",
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/turkey/status.reset",
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/turkey/status.laser_frame_skipped",
+          "timestampMethod": "receiveTime"
+        }
+      ]
+    },
+    "RosOut!log": {
+      "topicToRender": "/rosout"
+    },
+    "Plot!uncertainty": {
+      "title": "Uncertainty (1\u03c3): position [m], yaw / tilt [\u00b0]",
+      "paths": [
+        {
+          "value": "/turkey/status.position_sigma_m",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.yaw_sigma_deg",
+          "enabled": true
+        },
+        {
+          "value": "/turkey/status.tilt_sigma_deg",
+          "enabled": true
+        }
+      ]
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "splitPercentage": 50,
+    "first": {
+      "direction": "column",
+      "splitPercentage": 55,
+      "first": "3D!ros",
+      "second": {
+        "direction": "row",
+        "splitPercentage": 65,
+        "first": "3D!rosmap",
+        "second": "RosOut!log"
+      }
+    },
+    "second": {
+      "direction": "column",
+      "splitPercentage": 40,
+      "first": "Image!ir",
+      "second": {
+        "direction": "column",
+        "splitPercentage": 25,
+        "first": "StateTransitions!state",
+        "second": {
+          "direction": "column",
+          "first": {
+            "direction": "row",
+            "first": "Plot!timing",
+            "second": "Plot!tracking"
+          },
+          "second": {
+            "direction": "row",
+            "first": "Plot!rosmap",
+            "second": "Plot!uncertainty"
+          }
+        }
+      }
+    }
+  }
+}

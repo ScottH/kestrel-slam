@@ -586,9 +586,10 @@ void LoopCloser::addAttitude(gtsam::NonlinearFactorGraph* graph, int id,
 // ------------------------------------------------------------------------------------------------
 
 MapEdge LoopCloser::odometryEdge(const Record& from, const Record& to) const {
+  const double scale = std::sqrt(static_cast<double>(std::max(1, to.odometry_span)));
   const gtsam::Vector6 sigmas =
-      (gtsam::Vector6() << gtsam::Vector3::Constant(config_.odometry_sigma_rot),
-       gtsam::Vector3::Constant(config_.odometry_sigma_trans))
+      (gtsam::Vector6() << gtsam::Vector3::Constant(config_.odometry_sigma_rot * scale),
+       gtsam::Vector3::Constant(config_.odometry_sigma_trans * scale))
           .finished();
   return MapEdge{from.id, to.id, from.T_odom_body.between(to.T_odom_body), sigmas, false};
 }
@@ -603,12 +604,10 @@ void LoopCloser::addOdometryNode(const Record& r) {
   } else {
     const Record& prev = records_.at(last_id_);
     const gtsam::Pose3 relative = prev.T_odom_body.between(r.T_odom_body);
-    const auto noise = gtsam::noiseModel::Diagonal::Sigmas(
-        (gtsam::Vector6() << gtsam::Vector3::Constant(config_.odometry_sigma_rot),
-         gtsam::Vector3::Constant(config_.odometry_sigma_trans))
-            .finished());
-    graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(K(last_id_), K(r.id), relative, noise);
-    edges_.push_back(odometryEdge(prev, r));
+    const MapEdge edge = odometryEdge(prev, r);
+    graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
+        K(last_id_), K(r.id), relative, gtsam::noiseModel::Diagonal::Sigmas(edge.sigmas));
+    edges_.push_back(edge);
     addAttitude(&graph, r.id, r.T_odom_body);
     // Initial guess: chain the relative motion onto the previous OPTIMIZED pose.
     gtsam::Pose3 prev_map;
@@ -688,6 +687,7 @@ void LoopCloser::process(KeyframeInput kf) {
   timing.t = kf.t;
   const int id = id_offset_ + kf.id;
   Record record{id, session_, kf.t, kf.T_odom_body, describe(kf.left, kf.right), PointStates{}};
+  record.odometry_span = kf.odometry_span;
   timing.describe = lap();
   record.states =
       PointStates::fresh(record.features, kf.t, mapping_.persistence_expected_lifetime_s);
@@ -742,8 +742,21 @@ void LoopCloser::process(KeyframeInput kf) {
 void LoopCloser::updateVoxels(int id, const std::function<cv::Mat()>& disparity) {
   if (!voxels_ || !inGraph()) return;  // in a loaded map: only once relocalized
   const Record& q = records_.at(id);
-  if (q.t - last_voxel_t_ < mapping_.voxel_period_s) return;
+  const double dt = q.t - last_voxel_t_;
+  if (dt < mapping_.voxel_period_s) return;
+  // By motion: a scan from (nearly) the same viewpoint adds little but costs a full integration.
+  const bool by_motion = mapping_.voxel_min_distance_m > 0 || mapping_.voxel_min_angle_deg > 0;
+  if (by_motion && last_voxel_pose_ && dt < mapping_.voxel_max_interval_s - 1e-6) {
+    const gtsam::Pose3 delta = last_voxel_pose_->between(q.T_odom_body);
+    const bool moved =
+        (mapping_.voxel_min_distance_m > 0 &&
+         delta.translation().norm() >= mapping_.voxel_min_distance_m) ||
+        (mapping_.voxel_min_angle_deg > 0 &&
+         delta.rotation().axisAngle().second >= mapping_.voxel_min_angle_deg * M_PI / 180.0);
+    if (!moved) return;
+  }
   last_voxel_t_ = q.t;
+  last_voxel_pose_ = q.T_odom_body;
   gtsam::Pose3 T_map_body;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);

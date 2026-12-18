@@ -43,6 +43,7 @@ Laptop, office2 live unless noted. "Worker" is a frame's whole turn on the worke
 | 4 | #29 | detection on half resolution | Gemini config | detection 8.2 → 2.6 ms, worker → 17.5 ms; no frame dropped after start-up | office loops better; datasets 3 / 12 beyond tolerance, mean better |
 | 5 | #30 | estimator on its own thread, beside the front end | Gemini config (`estimator.pipelined`) | worker 16.9 → 14.5 ms; replays 2–12 % faster; pays off most when frames queue up (slower boards) | mean ATE VIO −6 %, SLAM unchanged; datasets 2 / 12 beyond tolerance |
 | 6 | #31 | compiler flags: `-O2`, LTO, `-march=x86-64-v3` / `native`, GTSAM from source | not adopted | gtsam + Kestrel at `x86-64-v3`: smoother −10 %, wall time −1 % (gpubox); the rest: none | unchanged; Kestrel alone with `-march` crashes |
+| 7 | #33 | map keyframes and voxel scans by motion, not time | Gemini config (`loop_closure.map_keyframe_*`, `mapping.voxel_min_*`) | datasets: map keyframes −49 %, wall time −33 %; voxel scans −38 %; office loop: map keyframes −13 %, voxel scans −32 %, voxel time 227 → 105 s | final ATE +7 %, 1 / 12 beyond tolerance; voxel precision ±0, completeness −1.2 pt |
 
 ### 0. The first profile (PR #27)
 
@@ -225,6 +226,74 @@ Every variant was deterministic and none moved a sequence beyond the tolerances.
   to keep the two sides' memory layout compatible. Eigen code compiled for different instruction
   sets must not share objects across a library boundary. Either both or neither.
 
+### 7. Map keyframes and voxel scans by motion (PR #33)
+
+The estimator takes keyframes on a clock (0.2 s in the Gemini config). That suits it: IMU
+preintegration error and bias uncertainty grow with time, and the fixed-lag window is a time
+span. Until now every one of them also went to the loop closer, whose work per keyframe
+(description, place recognition, disparity, persistence, voxels, rebuilds) was 545 ms on the
+laptop in the big office loop: it fell 9 minutes behind a 280 s walk. What a map keyframe adds is
+a new view, which depends on how far the camera moved or turned, not on time.
+
+* **Map keyframes** (`loop_closure.map_keyframe_min_distance_m / _angle_deg / _max_interval_s`):
+  an estimator keyframe goes to the map only if it is that far from the last map keyframe, or
+  2 s have passed, or stereo tracking is weak, or the estimator reset, or a loaded map is not yet
+  relocalized. The odometry is untouched (same keyframes, same poses: unit test).
+* **Odometry edges scaled with their span.** The first try kept each pose-graph odometry edge at
+  its fixed sigma (1 mrad, 2 mm). An edge spanning n estimator keyframes then claimed n times the
+  confidence that chaining them would have, the graph got stiff, and loop closures corrected
+  less: final ATE +17 %. Sigmas now grow by √n.
+* **Voxel scans** (`mapping.voxel_min_distance_m / _angle_deg / _max_interval_s`): besides the
+  0.5 s cap, integrate only after that much motion, and at least every 2 s so a still camera keeps
+  watching for changes.
+
+EuRoC + TUM-VI, 12 sequences × 3 starts on gpubox (sums / means):
+
+| setting | map keyframes | wall time | final ATE | online ATE | loops | wrong | beyond tolerance |
+|---|---|---|---|---|---|---|---|
+| every one (before) | 15323 | 1900 s | 0.0301 m | 0.0454 m | 971 | 4 | — |
+| 0.3 m / 15°, fixed sigmas | 5232 | 1115 s | 0.0351 m | 0.0494 m | 334 | 2 | 5 |
+| 0.3 m / 15°, √n sigmas | 5232 | 1131 s | 0.0339 m | 0.0485 m | 340 | 4 | 2 |
+| **0.15 m / 10°, √n sigmas** | **7872** | **1267 s** | **0.0321 m** | **0.0469 m** | 521 | 4 | **1** |
+
+VIO ATE is identical in every row (0.0901 m). Fewer loop closures are expected: one per map
+keyframe that sees a known place.
+
+Voxel scans, `tools/voxel_report.py` (EuRoC V1_02 against its laser scan; false changes in two
+unchanged-scene pairs):
+
+| voxel scans | scans | precision ≤ 10 cm | completeness ≤ 10 cm | false change regions |
+|---|---|---|---|---|
+| every 0.5 s (before) | 169 | 92.7 % | 38.0 % | 0 / 0 |
+| 0.25 m / 10° | 150 | 93.0 % | 38.1 % | 0 / 0 |
+| 0.5 m / 15° | 132 | 93.0 % | 37.8 % | 0 / 0 |
+| **1.0 m / 20°** | **105** | **93.5 %** | **36.8 %** | 0 / 0 |
+
+Scans 1 m apart still overlap heavily at the 5 m integration range. Raw change events fell too
+(17 / 7 → 10 / 0): fewer re-observations from the same spot, fewer flickers.
+
+Big office loop (laptop, live-paced replay, 280 s, 304 m):
+
+| map keyframes / voxel scans | map keyframes | voxel scans | loops | end − start (loop-corrected) | loop-closer work | of it voxels | run incl. catch-up |
+|---|---|---|---|---|---|---|---|
+| every one / every 0.5 s (before) | 1505 | 452 | 30 | 0.111 m | 794 s | 227 s | 888 s |
+| 0.15 m / 10°, voxels 0.25 m / 10° | 1299 | 433 | 29 | 0.052 m | 711 s | 220 s | 804 s |
+| 0.15 m / 10°, voxels 0.5 m / 15° | 1303 | 431 | 32 | 0.054 m | 488 s | 156 s | 566 s |
+| **0.15 m / 10°, voxels 1 m / 20°** | **1301** | **309** | 26 | 0.141 m | **448 s** | **105 s** | **524 s** |
+
+Live-paced replays are not deterministic (thread timing decides which frames are dropped and
+when loops close), so end − start varies by a few cm between runs; there is no ground truth here.
+
+Walking at 1.1 m/s, estimator keyframes are 0.22 m apart, so most pass the 0.15 m test; the
+savings are larger when the camera moves slowly, stops or turns on the spot. Voxel scans at the
+0.5 s cap are already 0.55 m apart: only the 1 m spacing removes scans at walking speed. **Timing
+on the laptop is noisy**: two replays with the same number of keyframes and scans differed by
+30 % in loop-closer work (place recognition 175 vs 93 s), from background load. Compare counts,
+and the gpubox numbers, rather than single office timings.
+
+Adopted in the Gemini config: map keyframes 0.15 m / 10°, voxel scans 1 m / 20°, both at most 2 s
+apart. The EuRoC / TUM-VI configs keep every keyframe (the benchmark baseline).
+
 ## What did not help
 
 * **Isolated benchmarks overstate in-node gains.** The strip detector was 2× faster in a
@@ -235,6 +304,8 @@ Every variant was deterministic and none moved a sequence beyond the tolerances.
   fast EuRoC flights. 0.25 s lost the office2 loop.
 * **Pipelining offline.** It gains only 5 % while loop closure runs inline (see #5).
 * **Compiler flags** (see #6): `-O2`, `-O3` and LTO are equal, and AVX2 gains ~1 % end to end.
+* **Sparser map keyframes with unchanged pose-graph sigmas** (see #7): +17 % final ATE until the
+  odometry edges' sigmas grew with the span.
 
 ## Open levers
 

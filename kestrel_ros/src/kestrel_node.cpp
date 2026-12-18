@@ -1132,7 +1132,8 @@ class KestrelNode : public rclcpp::Node {
           << "{\n  \"frames\": " << frame_ms_.size()
           << ",\n  \"frames_received\": " << frames_received_
           << ",\n  \"imu_received\": " << imu_received_
-          << ",\n  \"dropped_frames\": " << dropped_frames_
+          << ",\n  \"dropped_frames\": " << dropped_frames_ << ",\n  \"keyframes\": " << keyframes_
+          << ",\n  \"map_keyframes\": " << keyframes_ - (slam_ ? slam_->skippedKeyframes() : 0)
           << ",\n  \"stale_frames\": " << stale_frames << ",\n  \"stale_imu\": " << stale_imu
           << ",\n  \"max_input_publishers\": " << publishers
           << ",\n  \"laser_frames_skipped\": " << laser_skipped_

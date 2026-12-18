@@ -7,11 +7,13 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
 #include "kestrel/config.hpp"
 #include "kestrel/odometry.hpp"
+#include "kestrel/slam_system.hpp"
 #include "sim_world.hpp"
 #include "synthetic_views.hpp"
 
@@ -137,6 +139,100 @@ TEST_F(OdometryTest, SequentialStepsEqualAddStereo) {
   for (std::size_t i = 0; i < whole.size(); ++i) {
     EXPECT_TRUE(whole[i].pose.equals(steps[i].pose, 0.0)) << "frame " << i;
   }
+}
+
+struct SlamKeyframe {
+  double t;
+  int id;  ///< -1: an estimator keyframe that did not become a map keyframe
+  gtsam::Pose3 pose;
+};
+
+/// SlamSystem over the world; one entry per estimator keyframe.
+std::vector<SlamKeyframe> runSlam(const Config& config, const sim::SimWorld& world,
+                                  const StereoRig& rig, const cv::Mat& texture, double wall_m,
+                                  int* skipped, std::size_t* voxel_scans = nullptr) {
+  SlamSystem slam(config);
+  const gtsam::Pose3 T_body_left(config.camera.T_imu_left);
+  const gtsam::Pose3 T_world_A = world.truth(0.0).pose() * T_body_left;
+  std::vector<SlamKeyframe> out;
+  std::size_t next_imu = 0;
+  const auto& imu = world.imu();
+  for (const auto& f : world.frames()) {
+    while (next_imu < imu.size() && imu[next_imu].t <= f.t + 0.02) slam.addImu(imu[next_imu++]);
+    const gtsam::Pose3 T_A_L = T_world_A.inverse() * world.truth(f.t).pose() * T_body_left;
+    const auto images = synthetic::view(texture, rig, T_A_L, wall_m);
+    const auto o = slam.addStereo(f.t, images.left, images.right);
+    if (o && o->odometry.initialized && o->odometry.is_keyframe) {
+      out.push_back({o->t, o->keyframe_id, o->odometry.state.pose()});
+    }
+  }
+  slam.finish();
+  *skipped = slam.skippedKeyframes();
+  if (voxel_scans) *voxel_scans = slam.loopCloser()->voxelSnapshot().integration_history_ms.size();
+  return out;
+}
+
+TEST_F(OdometryTest, MapKeyframesByMotion) {
+  Config config = config_;
+  config.loop_closure.synchronous = true;  // no vocabulary: keyframes are stored, no detection
+  config.mapping.voxel_enable = false;
+  int skipped_all = 0, skipped = 0;
+  const auto all = runSlam(config, *world_, *rig_, texture_, opt_.wall_distance_m, &skipped_all);
+  config.loop_closure.map_keyframe_min_distance_m = 0.25;
+  config.loop_closure.map_keyframe_min_angle_deg = 30.0;
+  config.loop_closure.map_keyframe_max_interval_s = 2.0;
+  const auto sel = runSlam(config, *world_, *rig_, texture_, opt_.wall_distance_m, &skipped);
+
+  // Off (default): every estimator keyframe is a map keyframe, ids 0, 1, 2, ...
+  EXPECT_EQ(skipped_all, 0);
+  for (std::size_t i = 0; i < all.size(); ++i) EXPECT_EQ(all[i].id, static_cast<int>(i));
+
+  // The selection never touches the odometry: the same estimator keyframes and poses.
+  ASSERT_EQ(sel.size(), all.size());
+  for (std::size_t i = 0; i < sel.size(); ++i) {
+    EXPECT_TRUE(sel[i].pose.equals(all[i].pose, 0.0)) << "keyframe " << i;
+  }
+
+  // On: far fewer map keyframes, numbered without gaps, each one justified by motion or time.
+  std::vector<SlamKeyframe> kept;
+  for (const auto& k : sel) {
+    if (k.id >= 0) kept.push_back(k);
+  }
+  std::printf("estimator keyframes %zu, map keyframes %zu (skipped %d)\n", sel.size(), kept.size(),
+              skipped);
+  EXPECT_EQ(static_cast<int>(kept.size() + skipped), static_cast<int>(sel.size()));
+  EXPECT_LT(kept.size() * 2, sel.size());
+  ASSERT_GE(kept.size(), 3u);
+  for (std::size_t i = 0; i < kept.size(); ++i) {
+    EXPECT_EQ(kept[i].id, static_cast<int>(i));
+    if (i == 0) continue;
+    const gtsam::Pose3 d = kept[i - 1].pose.between(kept[i].pose);
+    const bool moved =
+        d.translation().norm() >= 0.25 || d.rotation().axisAngle().second >= 30.0 * M_PI / 180.0;
+    const bool timed_out = kept[i].t - kept[i - 1].t >= 2.0 - 1e-6;
+    // (weak tracking can also force one; the textured wall keeps plenty of stereo tracks)
+    EXPECT_TRUE(moved || timed_out) << "map keyframe " << i << " at t=" << kept[i].t;
+  }
+  // ... and none is skipped that should not be: no gap longer than the interval.
+  for (std::size_t i = 1; i < kept.size(); ++i) EXPECT_LE(kept[i].t - kept[i - 1].t, 2.0 + 0.3);
+}
+
+TEST_F(OdometryTest, VoxelIntegrationByMotion) {
+  Config config = config_;
+  config.loop_closure.synchronous = true;
+  config.mapping.voxel_period_s = 0.2;  // ~every keyframe: the motion limit makes the difference
+  int skipped = 0;
+  std::size_t every = 0, by_motion = 0;
+  runSlam(config, *world_, *rig_, texture_, opt_.wall_distance_m, &skipped, &every);
+  config.mapping.voxel_min_distance_m = 0.25;
+  config.mapping.voxel_min_angle_deg = 30.0;
+  config.mapping.voxel_max_interval_s = 2.0;
+  runSlam(config, *world_, *rig_, texture_, opt_.wall_distance_m, &skipped, &by_motion);
+  std::printf("voxel scans: every %.1f s %zu, by motion %zu\n", config.mapping.voxel_period_s,
+              every, by_motion);
+  // ~0.9 m of motion in 3 s (plus a still second): a handful of scans instead of ~15.
+  EXPECT_GE(by_motion, 3u);
+  EXPECT_LT(by_motion * 2, every);
 }
 
 }  // namespace

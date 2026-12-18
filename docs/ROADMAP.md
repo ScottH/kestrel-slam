@@ -577,6 +577,26 @@ aliasing: repetitive corridors/aisles).
 - [ ] Keyframe-anchored voxel submaps (📖 HB §5.5.2, p. 147): for unloading distant parts of very
       large sites; needs change detection across submaps
 
+**Colour 3D maps (RGB + depth, optional)**
+- [ ] **RGB and depth capture as an option**: `capture.launch.py` / `gemini_335lg.launch.py`
+      arguments (`color:=true`, `depth:=true`, resolution and rate) that record the Gemini's
+      colour stream and its hardware depth (+ `camera_info` and the colour/depth extrinsics from
+      the camera's TF) next to IR + IMU. Off by default (bag size, USB bandwidth, CPU); check
+      that IR + IMU timing and the dropped-frame count do not suffer with them on. The node
+      accepts but does not need them; SLAM keeps running on IR stereo.
+- [ ] **Colour map builder** (`kestrel_color_map`, offline): from a saved map's **loop-corrected
+      keyframe poses** plus the recording, fuse depth (hardware depth, or SGBM from IR stereo)
+      with colour (RGB, or the IR image as grey when there is no colour) into a coloured 3D map:
+      TSDF fusion on an established library (Open3D `ScalableTSDFVolume`, or nvblox on the
+      Jetson) → coloured point cloud and mesh (PLY). Colour frames are not synchronized with the
+      IR keyframes: interpolate the pose at each colour timestamp (keyframes + VIO poses), apply
+      `T_body_color`, skip frames with fast rotation (motion blur)
+- [ ] Foxglove: the coloured cloud / mesh in `kestrel_map_view` (`/map/color_cloud`) and a
+      lower-resolution live preview from the node; layout + docs
+- [ ] Verify: colour-to-geometry alignment on an office loop (edges of doors, posters within
+      ~1–2 voxels), colour/depth extrinsics and time offset checked (or estimated), build time
+      and size for the big office map; compare hardware vs SGBM depth
+
 **Verify**
 - [x] Synthetic: inserted then removed box → appeared then disappeared events (190 / 148, **0
       elsewhere**); a passer-by gives none; grid matches voxels (`test_voxel_map`)
@@ -754,6 +774,10 @@ of guessing.
   - [x] Compiler flags (`tools/compiler_variants.sh`): `-O2` / `-O3` / LTO equal; GTSAM + Kestrel
         at `x86-64-v3` smoother −10 %, run −1 % → not adopted; Kestrel alone with `-march` vs. apt
         GTSAM crashes. Revisit for Jetson (performance.md §6)
+  - [x] Map keyframes and voxel scans by motion, not time (`loop_closure.map_keyframe_*`,
+        `mapping.voxel_min_*`; odometry-edge sigmas × √span). Gemini config: 0.15 m / 10° and
+        1 m / 20°; datasets: map keyframes −49 %, wall −33 %, final ATE +7 %; voxel scans −38 %,
+        completeness −1.2 pt (performance.md §7)
   - [ ] Deterministic asynchronous loop closure, so replays approach live speed (inline loop
         closure is ~300 ms per keyframe on the laptop)
   - [ ] Track down the rare run-to-run difference under parallel load (1 of 36 sweep runs)

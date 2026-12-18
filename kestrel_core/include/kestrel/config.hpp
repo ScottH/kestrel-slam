@@ -236,6 +236,16 @@ struct LoopClosureConfig {
   /// construction: on TUM-VI room5 started mid-motion (unconverged, tilted VIO) that accepted a
   /// relocalization 15° off, which the fixed map then could not undo.
   double reloc_min_separation_s = 1.0;
+  /// Map keyframes by motion (M10): of the estimator's keyframes (which run on a clock, as the
+  /// IMU preintegration and the smoother window need), only those that moved at least
+  /// `map_keyframe_min_distance_m` OR turned at least `map_keyframe_min_angle_deg` since the last
+  /// map keyframe go to loop closure, the persistence filters and the voxel map. Also always:
+  /// after `map_keyframe_max_interval_s`, when fewer than `estimator.min_keyframe_tracks` stereo
+  /// tracks remain, after an estimator reset, and while a loaded map is not yet relocalized
+  /// (every candidate helps). 0 / 0: every estimator keyframe (the previous behaviour).
+  double map_keyframe_min_distance_m = 0.0;
+  double map_keyframe_min_angle_deg = 0.0;
+  double map_keyframe_max_interval_s = 2.0;
 };
 
 /// Lifelong map management and the dense voxel map.
@@ -255,6 +265,14 @@ struct MappingConfig {
   double change_neighborhood_m = 0.15;
   int voxel_depth_step = 4;     ///< use every n-th disparity pixel
   double voxel_period_s = 0.5;  ///< integrate at most this often (keyframes are ~10 Hz)
+  /// ... and, by motion (M10), only once the camera moved `voxel_min_distance_m` or turned
+  /// `voxel_min_angle_deg` since the last integrated scan, or `voxel_max_interval_s` passed: a
+  /// still camera re-integrates only that often (enough to keep watching for changes in front
+  /// of it; change detection needs ≥ 3 scans over `change_dwell_s`, so a long interval delays
+  /// change events). 0 / 0: every `voxel_period_s` (the previous behaviour).
+  double voxel_min_distance_m = 0.0;
+  double voxel_min_angle_deg = 0.0;
+  double voxel_max_interval_s = 2.0;
   /// Floor height in the map frame for the 2-D grid's height band; NaN: estimate it.
   double grid_floor_z = std::numeric_limits<double>::quiet_NaN();
   // Rebuild after loop corrections moved integrated keyframes this much (at most every 5 s).

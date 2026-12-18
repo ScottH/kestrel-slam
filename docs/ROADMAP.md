@@ -774,6 +774,10 @@ of guessing.
   - [x] Compiler flags (`tools/compiler_variants.sh`): `-O2` / `-O3` / LTO equal; GTSAM + Kestrel
         at `x86-64-v3` smoother −10 %, run −1 % → not adopted; Kestrel alone with `-march` vs. apt
         GTSAM crashes. Revisit for Jetson (performance.md §6)
+  - [x] Map keyframes and voxel scans by motion, not time (`loop_closure.map_keyframe_*`,
+        `mapping.voxel_min_*`; odometry-edge sigmas × √span). Gemini config: 0.15 m / 10° and
+        1 m / 20°; datasets: map keyframes −49 %, wall −33 %, final ATE +7 %; voxel scans −38 %,
+        completeness −1.2 pt (performance.md §7)
   - [ ] Deterministic asynchronous loop closure, so replays approach live speed (inline loop
         closure is ~300 ms per keyframe on the laptop)
   - [ ] Track down the rare run-to-run difference under parallel load (1 of 36 sweep runs)

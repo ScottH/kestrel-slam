@@ -52,6 +52,20 @@ frontend:
 
 loop_closure:
   vocabulary_path: /data/vocabulary/kestrel_orb_k10L5.fbow   # train_vocabulary (M5)
+  # Map keyframes by motion (docs/performance.md §7): of the estimator's keyframes (every 0.2 s),
+  # only those 0.15 m or 10° from the last map keyframe go to loop closure / persistence /
+  # voxels (at most 2 s apart). EuRoC + TUM-VI: 49 % fewer map keyframes, 33 % less wall time,
+  # final ATE +7 % (0.030 → 0.032 m); big office loop: same loop closures, end-to-start as good.
+  map_keyframe_min_distance_m: 0.15
+  map_keyframe_min_angle_deg: 10.0
+  map_keyframe_max_interval_s: 2.0
 
 mapping:
+  # Voxel scans by motion (docs/performance.md §7): integrate once moved 1 m or turned 20°
+  # (still at most every 0.5 s, and at least every 2 s so a still camera keeps watching for
+  # changes). Scans overlap heavily at 5 m range: EuRoC V1_02 vs its laser scan 38 % fewer scans,
+  # precision 92.7 → 93.5 %, completeness 38.0 → 36.8 %; no false changes in unchanged scenes.
+  voxel_min_distance_m: 1.0
+  voxel_min_angle_deg: 20.0
+  voxel_max_interval_s: 2.0
   max_integration_range_m: 5.0   # passive-stereo depth is noisy beyond ~5 m at 95 mm baseline

@@ -1,6 +1,6 @@
-# Kestrel in ROS 2 (M9)
+# Turkey in ROS 2 (M9)
 
-`kestrel_ros` wraps the SLAM library in a ROS 2 node for Jazzy. It publishes everything Nav2
+`turkey_ros` wraps the SLAM library in a ROS 2 node for Jazzy. It publishes everything Nav2
 needs:
 * the REP-105 TF chain `map → odom → base_link`;
 * odometry at the IMU rate;
@@ -8,7 +8,7 @@ needs:
 
 It also publishes everything you need to watch it work in Foxglove.
 
-The node is a thin adapter. All the SLAM work happens in `kestrel_core`, the same library the
+The node is a thin adapter. All the SLAM work happens in `turkey_core`, the same library the
 offline runner `run_vio` uses. As a result, **replaying a bag through the node gives byte-identical
 results to `run_vio`**. CI checks this on every commit (§ 6).
 
@@ -27,9 +27,9 @@ Everything runs in Docker (`docker compose build` once).
 | Replay a bag | `docker compose run --rm slam --bag /data/bags/<name> config_file:=<yaml> foxglove:=true` |
 | All arguments | `docker compose run --rm slam --help` (or `--bag x --help`) |
 
-Three launch files sit under `kestrel_ros/launch/`:
+Three launch files sit under `turkey_ros/launch/`:
 * `gemini_335lg.launch.py`: starts the Orbbec driver (the capture tool's settings), the camera
-  mount TF and Kestrel;
+  mount TF and Turkey;
 * `bag.launch.py`: plays a bag with `--clock` into a deterministic node, which stops when the bag
   ends. The player starts **paused**; the node resumes it (`start_player_service`) once it sees
   it publishing every input topic, so no data is sent before the two have discovered each other
@@ -37,7 +37,7 @@ Three launch files sit under `kestrel_ros/launch/`:
   If that never happens, or no input arrives after playback starts, the node logs why and exits
   after `start_timeout_s` (30 s) instead of waiting forever (with a fixed 3 s start delay, 3 of 21
   replays of the first Gemini recording received nothing and hung);
-* `kestrel.launch.py`: the node alone.
+* `turkey.launch.py`: the node alone.
 
 **A replay has its own ROS graph.** `slam --bag` runs on a random private ROS domain (50–99)
 with discovery limited to this machine, and prints it (`[slam] replaying on ROS domain 66 ...`).
@@ -46,8 +46,8 @@ the live camera driver or a ROS machine on the LAN, is mixed into the run: frame
 out of order, `/clock` jumps back, and the result is meaningless (found on the first Gemini
 recording: 833 frames received from 488 stereo pairs). `foxglove:=true` starts the bridge
 inside the replay, so Foxglove still connects. To reach the replay from another shell, choose the
-domain (`KESTREL_REPLAY_DOMAIN=60 docker compose run ...`, then `ROS_DOMAIN_ID=60` there);
-`KESTREL_REPLAY_DOMAIN=shared` keeps `ROS_DOMAIN_ID`. As a second line of defence the node drops
+domain (`TURKEY_REPLAY_DOMAIN=60 docker compose run ...`, then `ROS_DOMAIN_ID=60` there);
+`TURKEY_REPLAY_DOMAIN=shared` keeps `ROS_DOMAIN_ID`. As a second line of defence the node drops
 stereo frames and IMU samples whose stamp is not newer than the last one, warns when an input
 topic (or `/clock`) has more than one publisher, and counts both (`~/status.stale_frames`,
 `input_publishers`; `node_stats.json`: `stale_frames`, `stale_imu`, `max_input_publishers`).
@@ -57,9 +57,9 @@ looks like the Gemini driver's output: the same topics, `camera_info` and static
 
 ```bash
 docker compose run --rm shell tools/asl_to_bag.py /data/datasets/tumvi/room1_512_16 \
-    kestrel_core/config/tumvi_512.yaml /data/bags/tumvi_room1
+    turkey_core/config/tumvi_512.yaml /data/bags/tumvi_room1
 docker compose run --rm slam --bag /data/bags/tumvi_room1 \
-    config_file:=/ws/src/kestrel_slam/kestrel_core/config/tumvi_512.yaml foxglove:=true
+    config_file:=/ws/src/turkey_slam/turkey_core/config/tumvi_512.yaml foxglove:=true
 ```
 
 ## 2. Interface
@@ -89,9 +89,9 @@ docker compose run --rm slam --bag /data/bags/tumvi_room1 \
 | `~/voxels` | `sensor_msgs/PointCloud2` | ≤ 0.5 Hz | occupied voxels, field `height` above the floor |
 | `~/map_points` | `sensor_msgs/PointCloud2` | ≤ 0.5 Hz | sparse map, field `persistence` (M7) |
 | `~/changes` | `visualization_msgs/MarkerArray` | on change | appeared (green) / disappeared (red) voxels, kept for 2 min |
-| `~/status` | `kestrel_interfaces/Status` | every frame | health: initialized / localized / reset, tracking, timing (frame, front end, estimator, solve), latency, backlog, map size |
+| `~/status` | `turkey_interfaces/Status` | every frame | health: initialized / localized / reset, tracking, timing (frame, front end, estimator, solve), latency, backlog, map size |
 
-`~` is the node name, `/kestrel`. The clouds are computed only while someone subscribes.
+`~` is the node name, `/turkey`. The clouds are computed only while someone subscribes.
 
 ### Odometry covariance
 
@@ -123,14 +123,14 @@ Services run in the worker thread between two frames, so they never race the SLA
 ### Frames
 
 ```
-map ──(Kestrel, after relocalization)──▶ odom ──(Kestrel, IMU rate)──▶ base_link
+map ──(Turkey, after relocalization)──▶ odom ──(Turkey, IMU rate)──▶ base_link
                                                                        │ (URDF / camera_mount)
                                                                        ▼
                                                     camera_link ─ … ─ IMU frame ─▶ IR optical frames
                                                                    (driver's static TF)
 ```
 
-Kestrel estimates the pose of the **IMU** (its "body"). At start-up it looks up
+Turkey estimates the pose of the **IMU** (its "body"). At start-up it looks up
 `base_link → IMU` once in TF and publishes `odom → base_link`. If that transform is missing it
 warns and treats `base_link` as the IMU.
 
@@ -140,7 +140,7 @@ All parameters are listed with `--help`. The important ones:
 
 | Parameter | Default | Meaning |
 |-----------|---------|---------|
-| `config_file` | `config/gemini_335lg.yaml` | the Kestrel configuration (theory chapters explain each block) |
+| `config_file` | `config/gemini_335lg.yaml` | the Turkey configuration (theory chapters explain each block) |
 | `calibration` | `yaml` (`camera_info` in the Gemini launch) | intrinsics + extrinsics from the YAML, or from the driver's `camera_info` + TF. After a Kalibr calibration (D1/D2) use the YAML |
 | `deterministic` | `false` (`true` in the bag launch) | loop closure inline and no dropped frames: results equal `run_vio` |
 | `odom_source` | `imu` (`frame` in the bag launch) | `/odom` at the IMU rate, or once per frame |
@@ -204,7 +204,7 @@ keyframes, cheaper detection, the pipelined estimator): [performance.md](perform
 
 ## 5. Visualization
 
-Open `tools/foxglove/kestrel_ros_layout.json` in Foxglove (**Layouts → Import**). It shows:
+Open `tools/foxglove/turkey_ros_layout.json` in Foxglove (**Layouts → Import**). It shows:
 * **3D (robot)**: landmarks, keyframe path, pose graph and change markers, following `base_link`;
 * **3D (map)**: top-down Nav2 grid, voxels coloured by height, changes, the corrected path;
 * the left IR image;
@@ -213,7 +213,7 @@ Open `tools/foxglove/kestrel_ros_layout.json` in Foxglove (**Layouts → Import*
   (voxels, changes, pruned points, loops);
 * the ROS log.
 
-`run_vio --foxglove` keeps its own, more detailed layout (`kestrel_layout.json`, with features in
+`run_vio --foxglove` keeps its own, more detailed layout (`turkey_layout.json`, with features in
 the image and the window factor graph). See [visualization.md](visualization.md).
 
 ## 6. Verification: `tools/ros_replay_check.py`
@@ -268,10 +268,10 @@ In deterministic mode it is higher (p50 64 ms) because loop closure and the voxe
 * **Map:** `/map` is latched (`transient_local`), like `map_server`'s, so a costmap's static layer
   that starts later still receives it. `grid.pgm` / `grid.yaml` (written with `output_dir`, or by
   `run_vio`) load in `nav2_map_server` (checked above).
-* **Localization:** Kestrel replaces AMCL. Don't start `amcl` or a second `map → odom`
+* **Localization:** Turkey replaces AMCL. Don't start `amcl` or a second `map → odom`
   publisher.
 * **Odometry:** `/odom` can feed the controller directly, or a `robot_localization` EKF together
-  with wheel odometry. Fusing wheel odometry inside Kestrel is M13.
+  with wheel odometry. Fusing wheel odometry inside Turkey is M13.
 
 ## 8. Known limits and open items
 

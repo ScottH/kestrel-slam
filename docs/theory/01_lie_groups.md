@@ -124,8 +124,8 @@ $$
 
 For $\mathbf{R}_{WB}$, the right perturbation is an error expressed in the **body** frame and the
 left one is in the **world** frame. Both are correct, but a codebase must pick one and use it
-everywhere. **Kestrel uses right perturbations**, like [Forster17] and VINS-Mono [Qin18]. Ceres's
-built-in `QuaternionManifold` uses a *left* perturbation, which is one reason Kestrel defines its
+everywhere. **Turkey uses right perturbations**, like [Forster17] and VINS-Mono [Qin18]. Ceres's
+built-in `QuaternionManifold` uses a *left* perturbation, which is one reason Turkey defines its
 own pose manifold (§6).
 
 The corresponding "plus" and "minus" operators are
@@ -166,7 +166,7 @@ system. For example, the reprojection Jacobian with respect to the body rotation
 
 A unit quaternion $\mathbf{q} = (q_w, \mathbf{q}_v)$ with $\|\mathbf{q}\| = 1$ represents the rotation
 by angle $\theta$ about axis $\mathbf{a}$ as $\mathbf{q} = (\cos\tfrac\theta2, \mathbf{a}\sin\tfrac\theta2)$.
-Kestrel uses the **Hamilton** convention:
+Turkey uses the **Hamilton** convention:
 
 $$
 \mathbf{p}\otimes\mathbf{q} =
@@ -220,7 +220,7 @@ For estimation we have a choice of how to perturb a pose:
   and natural for pose graphs of pure poses.
 * **Decoupled $\mathbb{R}^3\times SO(3)$ perturbation:** $(\mathbf{p}+\delta\mathbf{p},\ \mathbf{R}\,\mathrm{Exp}(\delta\boldsymbol\theta))$.
 
-**Kestrel uses the decoupled form for body poses**, as VINS-Mono, OKVIS and ORB-SLAM3's inertial
+**Turkey uses the decoupled form for body poses**, as VINS-Mono, OKVIS and ORB-SLAM3's inertial
 part do. The reason is that a visual–inertial state also contains a velocity and biases that live
 in $W$ or in $B$, and the IMU residual ([Ch. 03](03_imu_and_preintegration.md)) is written in terms
 of $\mathbf{p}_W$ and $\mathbf{R}_{WB}$ separately. Perturbing the position in the world frame keeps
@@ -241,7 +241,7 @@ in a vector space. On a manifold we:
 Ceres calls this a `Manifold`, older versions called it a `LocalParameterization`, and GTSAM calls
 it `retract`/`localCoordinates`. A manifold implementation provides:
 
-| Function | Meaning for Kestrel's pose $\mathbf{x} = (\mathbf{p}, \mathbf{q})$, stored as 7 numbers $(p_x,p_y,p_z,q_x,q_y,q_z,q_w)$ |
+| Function | Meaning for Turkey's pose $\mathbf{x} = (\mathbf{p}, \mathbf{q})$, stored as 7 numbers $(p_x,p_y,p_z,q_x,q_y,q_z,q_w)$ |
 |----------|---------|
 | `Plus(x, δ)` | $(\mathbf{p}+\delta\mathbf{p},\ \mathbf{q}\otimes\mathrm{Exp}_q(\delta\boldsymbol\theta))$ |
 | `Minus(y, x)` | $(\mathbf{p}_y-\mathbf{p}_x,\ \mathrm{Log}_q(\mathbf{q}_x^{-1}\otimes\mathbf{q}_y))$ |
@@ -269,19 +269,19 @@ coordinates, which is where `Minus` and `MinusJacobian` come in.
 
 ---
 
-## 7. In Kestrel
+## 7. In Turkey
 
-Kestrel does not implement Lie-group math itself. It uses **GTSAM**, whose `Rot3`, `Pose3` and
+Turkey does not implement Lie-group math itself. It uses **GTSAM**, whose `Rot3`, `Pose3` and
 `NavState` types implement everything in this chapter and are covered by GTSAM's own test suite
 (library policy: DEV_PLAN §2). This chapter is what you need to *read* GTSAM code correctly.
 
 | Concept | Where |
 |---------|-------|
-| $\mathrm{Exp}$/$\mathrm{Log}$ on SO(3) and SE(3) | `gtsam::Rot3::Expmap/Logmap`, `gtsam::Pose3::Expmap/Logmap`. Kestrel's GTSAM is built with `GTSAM_ROT3_EXPMAP`/`GTSAM_POSE3_EXPMAP`, so `retract` *is* the exponential map |
+| $\mathrm{Exp}$/$\mathrm{Log}$ on SO(3) and SE(3) | `gtsam::Rot3::Expmap/Logmap`, `gtsam::Pose3::Expmap/Logmap`. Turkey's GTSAM is built with `GTSAM_ROT3_EXPMAP`/`GTSAM_POSE3_EXPMAP`, so `retract` *is* the exponential map |
 | Right perturbation $\mathbf{T}\,\mathrm{Exp}(\boldsymbol\xi)$ | `Pose3::retract(ξ)` / `localCoordinates`: GTSAM's manifold optimization uses exactly this convention |
 | $\mathbf{J}_r$, $\mathbf{J}_r^{-1}$ | `Rot3::ExpmapDerivative`, `Rot3::LogmapDerivative` |
-| Poses in configs (4×4 matrices) → GTSAM | `gtsam::Pose3(Eigen::Matrix4d)`, used in `kestrel/sensors/stereo_rig.cpp` (M1) |
-| Toolchain check (Eigen alignment with GTSAM types) | `kestrel_core/test/test_gtsam_smoke.cpp` (M1) |
+| Poses in configs (4×4 matrices) → GTSAM | `gtsam::Pose3(Eigen::Matrix4d)`, used in `turkey/sensors/stereo_rig.cpp` (M1) |
+| Toolchain check (Eigen alignment with GTSAM types) | `turkey_core/test/test_gtsam_smoke.cpp` (M1) |
 
 > **Convention trap: tangent ordering.** GTSAM orders the SE(3) tangent vector as
 > $\boldsymbol\xi = [\boldsymbol\omega;\ \mathbf{v}]$ (**rotation first**), and `NavState`'s

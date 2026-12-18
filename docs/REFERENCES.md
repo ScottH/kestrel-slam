@@ -1,6 +1,6 @@
 # References
 
-A curated reading list for Kestrel SLAM. The theory chapters in [`theory/`](theory/README.md) cite
+A curated reading list for Turkey SLAM. The theory chapters in [`theory/`](theory/README.md) cite
 entries by their **[Key]**. Each entry has a one-line note on *why* it is worth reading.
 
 Identifiers (arXiv numbers) are given only where we are certain of them. Otherwise, search by
@@ -57,13 +57,13 @@ title.
   Description of the Algorithm." Technical report, Intel Corporation, Microprocessor Research Labs
   (distributed with OpenCV), c. 2000. — Exactly what `cv::calcOpticalFlowPyrLK` does.
 * **[Kalal10]** Z. Kalal, K. Mikolajczyk, J. Matas. "Forward-Backward Error: Automatic Detection of
-  Tracking Failures." *ICPR*, 2010. — The forward–backward check used by Kestrel's front-end.
+  Tracking Failures." *ICPR*, 2010. — The forward–backward check used by Turkey's front-end.
 * **[Rosten06]** E. Rosten, T. Drummond. "Machine learning for high-speed corner detection."
   *ECCV*, 2006. — FAST corners (used inside ORB).
 * **[Calonder10]** M. Calonder, V. Lepetit, C. Strecha, P. Fua. "BRIEF: Binary Robust Independent
   Elementary Features." *ECCV*, 2010. — Binary descriptors compared by Hamming distance.
 * **[Rublee11]** E. Rublee, V. Rabaud, K. Konolige, G. Bradski. "ORB: An efficient alternative to
-  SIFT or SURF." *ICCV*, 2011. — The descriptor Kestrel uses for loop closure.
+  SIFT or SURF." *ICCV*, 2011. — The descriptor Turkey uses for loop closure.
 * **[Lowe04]** D. G. Lowe. "Distinctive Image Features from Scale-Invariant Keypoints." *IJCV*
   60(2), 2004. — SIFT, and the ratio test for descriptor matching.
 * **[Fischler81]** M. A. Fischler, R. C. Bolles. "Random Sample Consensus: A Paradigm for Model
@@ -84,7 +84,7 @@ title.
 * **[Triggs00]** B. Triggs, P. McLauchlan, R. Hartley, A. Fitzgibbon. "Bundle Adjustment — A
   Modern Synthesis." *Vision Algorithms: Theory and Practice* (LNCS), 2000. — Everything about BA: Schur complement, gauge, robustification.
 * **[Ceres]** S. Agarwal, K. Mierle, and the Ceres Solver Team. *Ceres Solver* (software).
-  http://ceres-solver.org — The solver Kestrel uses. Its documentation on manifolds and robust losses is excellent.
+  http://ceres-solver.org — The solver Turkey uses. Its documentation on manifolds and robust losses is excellent.
 * **[Kummerle11]** R. Kümmerle, G. Grisetti, H. Strasdat, K. Konolige, W. Burgard. "g2o: A General
   Framework for Graph Optimization." *ICRA*, 2011. — An alternative graph-optimization library, widely used in ORB-SLAM.
 * **[Kaess12]** M. Kaess, H. Johannsson, R. Roberts, V. Ila, J. J. Leonard, F. Dellaert. "iSAM2:
@@ -110,7 +110,7 @@ title.
   "Keyframe-based visual–inertial odometry using nonlinear optimization." *IJRR* 34(3), 2015.
   — OKVIS: keyframe sliding window with marginalization.
 * **[Qin18]** T. Qin, P. Li, S. Shen. "VINS-Mono: A Robust and Versatile Monocular Visual-Inertial
-  State Estimator." *IEEE Transactions on Robotics* 34(4), 2018. — The design Kestrel's estimator and 4-DoF pose graph follow most closely.
+  State Estimator." *IEEE Transactions on Robotics* 34(4), 2018. — The design Turkey's estimator and 4-DoF pose graph follow most closely.
 * **[Qin19]** T. Qin, J. Pan, S. Cao, S. Shen. "A General Optimization-based Framework for Local
   Odometry Estimation with Multiple Sensors." arXiv, 2019. — VINS-Fusion: the stereo / stereo-inertial extension of VINS-Mono.
 * **[MurArtal15]** R. Mur-Artal, J. M. M. Montiel, J. D. Tardós. "ORB-SLAM: A Versatile and
@@ -119,7 +119,7 @@ title.
   Monocular, Stereo, and RGB-D Cameras." *IEEE Transactions on Robotics* 33(5), 2017. — Stereo extension; a strong baseline.
 * **[Campos21]** C. Campos, R. Elvira, J. J. Gómez Rodríguez, J. M. M. Montiel, J. D. Tardós.
   "ORB-SLAM3: An Accurate Open-Source Library for Visual, Visual–Inertial, and Multimap SLAM."
-  *IEEE Transactions on Robotics* 37(6), 2021. — Current SOTA baseline; the Atlas multi-map idea parallels Kestrel's sequences.
+  *IEEE Transactions on Robotics* 37(6), 2021. — Current SOTA baseline; the Atlas multi-map idea parallels Turkey's sequences.
 * **[Usenko20]** V. Usenko, N. Demmel, D. Schubert, J. Stückler, D. Cremers. "Visual-Inertial
   Mapping With Non-Linear Factor Recovery." *IEEE Robotics and Automation Letters* 5(2), 2020.
   — Basalt: excellent accuracy/speed trade-off; a key baseline.
@@ -178,7 +178,7 @@ title.
 ## Lifelong and long-term mapping
 
 * **[Rosen16]** D. M. Rosen, J. Mason, J. J. Leonard. "Towards Lifelong Feature-Based Mapping in
-  Semi-Static Environments." *ICRA*, 2016. — **The persistence filter**, the core of Kestrel's map maintenance.
+  Semi-Static Environments." *ICRA*, 2016. — **The persistence filter**, the core of Turkey's map maintenance.
 * **[Biber05]** P. Biber, T. Duckett. "Dynamic Maps for Long-Term Operation of Mobile Service
   Robots." *Robotics: Science and Systems*, 2005. — Maps at multiple timescales.
 * **[Churchill13]** W. Churchill, P. Newman. "Experience-based navigation for long-term
@@ -198,7 +198,7 @@ title.
   — The original occupancy grid.
 * **[Hornung13]** A. Hornung, K. M. Wurm, M. Bennewitz, C. Stachniss, W. Burgard. "OctoMap: An
   efficient probabilistic 3D mapping framework based on octrees." *Autonomous Robots* 34(3), 2013.
-  — Log-odds occupancy with clamping; Kestrel's default parameters come from here.
+  — Log-odds occupancy with clamping; Turkey's default parameters come from here.
 * **[Amanatides87]** J. Amanatides, A. Woo. "A Fast Voxel Traversal Algorithm for Ray Tracing."
   *Eurographics*, 1987. — The 3-D DDA used for ray casting.
 * **[Teschner03]** M. Teschner, B. Heidelberger, M. Müller, D. Pomeranets, M. Gross. "Optimized
@@ -225,7 +225,7 @@ title.
 * **[Schubert18]** D. Schubert, T. Goll, N. Demmel, V. Usenko, J. Stückler, D. Cremers. "The TUM VI
   Benchmark for Evaluating Visual-Inertial Odometry." *IROS*, 2018. — Long, challenging handheld sequences.
 * **[Shi20]** X. Shi et al. "Are We Ready for Service Robots? The OpenLORIS-Scene Datasets for
-  Lifelong SLAM." *ICRA*, 2020. — Changing, dynamic, revisited scenes; the closest public match to Kestrel's goals.
+  Lifelong SLAM." *ICRA*, 2020. — Changing, dynamic, revisited scenes; the closest public match to Turkey's goals.
 * **[Sturm12]** J. Sturm, N. Engelhard, F. Endres, W. Burgard, D. Cremers. "A Benchmark for the
   Evaluation of RGB-D SLAM Systems." *IROS*, 2012. — Introduced the ATE/RPE definitions used everywhere.
 * **[Zhang18]** Z. Zhang, D. Scaramuzza. "A Tutorial on Quantitative Trajectory Evaluation for
@@ -233,4 +233,4 @@ title.
 * **[Umeyama91]** S. Umeyama. "Least-squares estimation of transformation parameters between two
   point patterns." *IEEE TPAMI* 13(4), 1991. — Closed-form similarity alignment.
 * **[Grupp17]** M. Grupp. *evo: Python package for the evaluation of odometry and SLAM* (software),
-  2017. https://github.com/MichaelGrupp/evo — The evaluation tool Kestrel's scripts wrap.
+  2017. https://github.com/MichaelGrupp/evo — The evaluation tool Turkey's scripts wrap.

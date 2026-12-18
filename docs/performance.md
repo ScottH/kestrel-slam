@@ -1,6 +1,6 @@
 # Performance: where the time goes, and what was done about it (M10)
 
-Kestrel must keep up with the camera. At 30 frames per second a frame's turn on the worker thread
+Turkey must keep up with the camera. At 30 frames per second a frame's turn on the worker thread
 has to average under 33 ms; otherwise frames queue up and live runs drop them. This page records
 how the time was measured, every change made to save it, what each change bought, what it cost in
 accuracy, and the ideas that did not work. Newest work is at the end of the history.
@@ -9,7 +9,7 @@ Machines used throughout:
 
 | | CPU | role |
 |---|---|---|
-| laptop | Ryzen 7 3700U: 4 cores / 8 threads, 4 MB L3 | the slowest machine Kestrel runs on today; stands in for a Jetson |
+| laptop | Ryzen 7 3700U: 4 cores / 8 threads, 4 MB L3 | the slowest machine Turkey runs on today; stands in for a Jetson |
 | gpubox | i7-12700K: 20 threads, RTX 3060 | regression sweeps (8 runs in parallel) |
 
 ## How a change is judged
@@ -27,7 +27,7 @@ Machines used throughout:
 3. **Determinism.** A replay gives byte-identical results to `run_vio` (`tools/ros_replay_check.py`,
    in CI). A speed-up may change *when* things run, never the result of a given configuration.
 4. **Where it goes.** A change that helps on the camera but fails the guard on the datasets goes
-   into the camera's configuration only (`kestrel_ros/config/gemini_335lg.yaml`). The dataset
+   into the camera's configuration only (`turkey_ros/config/gemini_335lg.yaml`). The dataset
    configurations, and the baselines measured with them, stay as they are.
 
 ## History
@@ -42,7 +42,7 @@ Laptop, office2 live unless noted. "Worker" is a frame's whole turn on the worke
 | 3 | #29 | Shi–Tomasi response in cache-sized strips | all | detection 10.7 → 8.2 ms | the same to float rounding |
 | 4 | #29 | detection on half resolution | Gemini config | detection 8.2 → 2.6 ms, worker → 17.5 ms; no frame dropped after start-up | office loops better; datasets 3 / 12 beyond tolerance, mean better |
 | 5 | #30 | estimator on its own thread, beside the front end | Gemini config (`estimator.pipelined`) | worker 16.9 → 14.5 ms; replays 2–12 % faster; pays off most when frames queue up (slower boards) | mean ATE VIO −6 %, SLAM unchanged; datasets 2 / 12 beyond tolerance |
-| 6 | #31 | compiler flags: `-O2`, LTO, `-march=x86-64-v3` / `native`, GTSAM from source | not adopted | gtsam + Kestrel at `x86-64-v3`: smoother −10 %, wall time −1 % (gpubox); the rest: none | unchanged; Kestrel alone with `-march` crashes |
+| 6 | #31 | compiler flags: `-O2`, LTO, `-march=x86-64-v3` / `native`, GTSAM from source | not adopted | gtsam + Turkey at `x86-64-v3`: smoother −10 %, wall time −1 % (gpubox); the rest: none | unchanged; Turkey alone with `-march` crashes |
 | 7 | #33 | map keyframes and voxel scans by motion, not time | Gemini config (`loop_closure.map_keyframe_*`, `mapping.voxel_min_*`) | datasets: map keyframes −49 %, wall time −33 %; voxel scans −38 %; office loop: map keyframes −13 %, voxel scans −32 %, voxel time 227 → 105 s | final ATE +7 %, 1 / 12 beyond tolerance; voxel precision ±0, completeness −1.2 pt |
 | 8 | #34 | incremental occupied-voxel index: the map thread's snapshot no longer walks the octree under the voxel lock | all | office loop: map publish 1.46 → 0.62 s (median), loop-closer work 448 → 359 s (rebuild-stage lock waits 196 → 102 s) | identical voxels, grid and floor (unit tests) |
 | 9 | #34 | local loop search once in the map: radius 5 m + view angle, a global query every 10th | Gemini config (`loop_closure.local_search_*`) | datasets: wall time −14 %; office loop: place recognition 84 → 18 s, loop-closer work 359 → 297 s, run 444 → 392 s | datasets: ATE identical, 0 / 12 beyond tolerance; office: 31 loops, end − start 0.021 m |
@@ -94,7 +94,7 @@ So only the Gemini configuration uses it.
 | | detection | front end | worker |
 |---|---|---|---|
 | `cv::goodFeaturesToTrack` | 10.7 ms | 21.0 ms | 25.1 ms |
-| response in cache-sized strips (`kestrel::detectCorners`) | 8.2 ms | 18.2 ms | 22.2 ms |
+| response in cache-sized strips (`turkey::detectCorners`) | 8.2 ms | 18.2 ms | 22.2 ms |
 | + `frontend.detect_half_resolution` (Gemini config) | 2.6 ms | 13.0 ms | 17.5 ms |
 
 **Strips.** At 848×480, `cv::cornerMinEigenVal` (most of `goodFeaturesToTrack`) keeps ~5 MB of
@@ -199,30 +199,30 @@ above).
 
 ### 6. Compiler flags (PR #31)
 
-Kestrel builds with CMake's Release flags (`-O3`, generic x86-64). OpenCV already picks AVX2 code
+Turkey builds with CMake's Release flags (`-O3`, generic x86-64). OpenCV already picks AVX2 code
 at run time. GTSAM comes from ROS apt, built for generic x86-64. `tools/compiler_variants.sh`
 builds `run_vio` variants into `/data/variants`. Each was timed alone on gpubox (EuRoC MH_01, two
 runs each, interleaved) and run through the regression suite (3 starts):
 
 | variant | wall time | smoother median / p95 | accuracy (mean VIO / SLAM final, 3 starts) |
 |---|---|---|---|
-| stock (apt GTSAM, Kestrel `-O3`) | 205 s | 16.5 / 22.0 ms | 0.0901 / 0.0301 m |
-| Kestrel `-O3` rebuilt (control) | 205 s | 16.4 / 21.8 ms | byte-identical to stock |
-| Kestrel `-O2` | 205 s | 16.4 / 21.8 ms | 0.0901 / 0.0301 m |
-| Kestrel LTO | 204 s | 16.4 / 21.9 ms | 0.0901 / 0.0301 m |
-| Kestrel `-march=x86-64-v3` or `native`, apt GTSAM | — | — | crashes (below) |
+| stock (apt GTSAM, Turkey `-O3`) | 205 s | 16.5 / 22.0 ms | 0.0901 / 0.0301 m |
+| Turkey `-O3` rebuilt (control) | 205 s | 16.4 / 21.8 ms | byte-identical to stock |
+| Turkey `-O2` | 205 s | 16.4 / 21.8 ms | 0.0901 / 0.0301 m |
+| Turkey LTO | 204 s | 16.4 / 21.9 ms | 0.0901 / 0.0301 m |
+| Turkey `-march=x86-64-v3` or `native`, apt GTSAM | — | — | crashes (below) |
 | GTSAM 4.2 from source, default flags | 205 s | 16.6 / 22.2 ms | 0.0901 / 0.0300 m |
-| GTSAM + Kestrel, both `-march=x86-64-v3` | 203 s | 14.9 / 19.2 ms | 0.0901 / 0.0300 m |
+| GTSAM + Turkey, both `-march=x86-64-v3` | 203 s | 14.9 / 19.2 ms | 0.0901 / 0.0300 m |
 
 Every variant was deterministic and none moved a sequence beyond the tolerances.
 
 * **Optimization level and LTO change nothing.** The time is spent in OpenCV and GTSAM, not in
-  Kestrel's own code.
+  Turkey's own code.
 * **AVX2 only helps where the math is**, in GTSAM: the smoother is 10 % faster, but that is ~1 %
   of a run. Building GTSAM in the image would cost build time and upkeep for under 1 ms per
   frame, so it is not adopted. Worth revisiting on the Jetson (aarch64), where GTSAM may need a
   source build anyway.
-* **Never build Kestrel alone with `-march` against the apt GTSAM.** It crashed with heap
+* **Never build Turkey alone with `-march` against the apt GTSAM.** It crashed with heap
   corruption in `gtsam::NoiseModelFactor::linearize`, during the first smoother update. That held
   even with Eigen's alignment capped at 16 bytes (`EIGEN_MAX_ALIGN_BYTES=16`), which was supposed
   to keep the two sides' memory layout compatible. Eigen code compiled for different instruction

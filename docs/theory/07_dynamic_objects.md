@@ -49,7 +49,7 @@ The IMU measures ego-motion independently of what is in front of the camera. In 
 sliding-window estimator ([Ch. 06](06_sliding_window_vio.md)), the IMU factors constrain the
 relative motion of consecutive keyframes. A coherent set of moving features must fight those
 factors *and* the static features. The tight coupling turns an ambiguous visual problem into a
-well-posed one. For the same reason, Kestrel does **not** let front-end RANSAC have the final say:
+well-posed one. For the same reason, Turkey does **not** let front-end RANSAC have the final say:
 F-matrix RANSAC removes gross mismatches, but per-landmark decisions are made after the
 visual–inertial optimization, using its residuals.
 
@@ -68,7 +68,7 @@ degrees of freedom (dof) as the residual has components:
 | Stereo reprojection $(u_L, v_L, u_R)$ | 3 | 7.815 | 11.345 |
 
 If an observation's $e$ exceeds the threshold, it is unlikely to be a static point under the
-current estimate. Kestrel uses the same idea in pixels, which is easier to reason about. Two
+current estimate. Turkey uses the same idea in pixels, which is easier to reason about. Two
 gates are applied, both per observation:
 
 * **Before the solve**, the landmark is projected with the **IMU-predicted** pose. An error above
@@ -79,7 +79,7 @@ Flagged landmarks get no further factors, and their feature IDs are reported bac
 front-end so it stops tracking them.
 
 Classifying *after* the solve and then re-estimating without the flagged points is a simple
-version of **alternating estimation**. In Kestrel the re-estimate happens with the next keyframe
+version of **alternating estimation**. In Turkey the re-estimate happens with the next keyframe
 (§3.2).
 
 ### 3.1 Give a mover time to give itself away
@@ -91,7 +91,7 @@ and is briefly still at its turning points got 38 of 45 points confirmed during 
 The next solve followed the close, precise box, flagged **76 static points** instead, and the
 estimator ended 6 m off.
 
-Kestrel therefore requires the confirming keyframe to be at least `dynamic.min_confirmation_s`
+Turkey therefore requires the confirming keyframe to be at least `dynamic.min_confirmation_s`
 (0.09 s, about one keyframe interval) after the first sighting. That short wait costs nothing on
 static scenes, and in that simulation no box point entered the graph.
 
@@ -99,7 +99,7 @@ static scenes, and in that simulation no box point entered the graph.
 
 Flagging stops *future* observations, but the factors a mover added in the last few keyframes stay
 in the window until they are marginalized, and keep pulling on the solution. GTSAM's fixed-lag
-smoother can delete factors (`factorsToRemove`), so Kestrel records where each landmark's factors
+smoother can delete factors (`factorsToRemove`), so Turkey records where each landmark's factors
 live (iSAM2 factor slots) and removes them when the landmark is flagged, in the next keyframe's
 update. A slot is checked before it is removed, because marginalization frees slots and iSAM2
 reuses them.
@@ -163,7 +163,7 @@ speed upward the movers are handled. Below it, geometry and IMU cannot tell "the
 
 A moving object rarely contributes one bad feature. It contributes a cluster, and it will keep
 doing so in the next frames. Removing landmarks one at a time after they have already been used
-is reactive. Kestrel adds a cheap **spatial memory**: a coarse grid over the image
+is reactive. Turkey adds a cheap **spatial memory**: a coarse grid over the image
 (`grid_rows × grid_cols`, default 6×8) with a "heat" $h_c\in[0,1]$ per cell:
 
 $$
@@ -195,7 +195,7 @@ Learned segmentation (e.g. instance segmentation of *person*, *car*, *forklift*)
 * **Cons:** a parked car is static and full of good features, and masking it throws information
   away. Unknown movable classes (carts, pallets) are missed. It costs GPU time.
 
-Kestrel treats semantics as **optional input**: any node can publish a binary mask aligned with
+Turkey treats semantics as **optional input**: any node can publish a binary mask aligned with
 the left IR image, and the front-end excludes masked pixels from detection and tracking (DEV_PLAN
 M4). This keeps the core free of a deep-learning runtime while allowing YOLO-seg or similar on a
 Jetson.
@@ -213,7 +213,7 @@ Jetson.
 * **Survey:** [Saputra18] classifies approaches into robust estimation, motion segmentation,
   semantic filtering and dynamic-object tracking.
 
-Kestrel sits in the "robust estimation + geometric consistency with IMU" family, with
+Turkey sits in the "robust estimation + geometric consistency with IMU" family, with
 semantics as a plug-in. That choice favours generality (unknown object classes) and compute
 budget (Jetson-class hardware).
 
@@ -229,17 +229,17 @@ budget (Jetson-class hardware).
 
 ---
 
-## 8. In Kestrel
+## 8. In Turkey
 
 | Concept | Where |
 |---------|-------|
 | Parameters | `dynamic:` section of the config (`enable: false` = plain M3 gates, for ablations) |
-| IMU-predicted gate, post-solve gate, feedback of track ids | `VioEstimator::addVisualFactors`, `collectOutliers` (`kestrel/estimator/vio_estimator.hpp`) |
+| IMU-predicted gate, post-solve gate, feedback of track ids | `VioEstimator::addVisualFactors`, `collectOutliers` (`turkey/estimator/vio_estimator.hpp`) |
 | Confirmation delay, factor removal, avalanche guard (§3.1–3.3) | `VioEstimator` (`flagLandmark`, `dynamic.min_confirmation_s`, `max_flag_fraction`) |
-| Heat grid (§4) and detection-only mask | `kestrel/frontend/dynamic_heat_grid.hpp`; `FeatureTracker::track(..., detection_mask)`; wired in `VisualInertialOdometry` |
+| Heat grid (§4) and detection-only mask | `turkey/frontend/dynamic_heat_grid.hpp`; `FeatureTracker::track(..., detection_mask)`; wired in `VisualInertialOdometry` |
 | External semantic masks (§5) | `VisualInertialOdometry::addStereo(t, left, right, mask)`; offline `run_vio --masks DIR` (one PNG per frame); ROS topic with the node (M9) |
 | Synthetic moving objects | `test/sim_world.hpp` (`dynamic_*` options), `test/test_dynamic.cpp` |
-| Moving object painted into real images | `kestrel/eval/dynamic_overlay.hpp`, `run_vio --inject-dynamic [--oracle-mask]` |
+| Moving object painted into real images | `turkey/eval/dynamic_overlay.hpp`, `run_vio --inject-dynamic [--oracle-mask]` |
 | On/off ablation table | `tools/dynamic_ablation.py` (`docs/benchmarks.md`) |
 
 **Measured** (simulation, 30 % of features on the mover; RMSE against an oracle without them):

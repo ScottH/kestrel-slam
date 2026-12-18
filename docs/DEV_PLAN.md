@@ -1,4 +1,4 @@
-# Kestrel SLAM — Development Plan
+# Turkey SLAM — Development Plan
 
 > **Progress tracking:** the live checklist of features, tests, data recordings and field tests
 > is in [ROADMAP.md](ROADMAP.md). This document explains the design and the reasoning behind it.
@@ -28,14 +28,14 @@ Indoor is the primary target; outdoor (sunlight, longer depth range) is a suppor
 ## 2. Architecture
 
 ```
-               ┌──────────────────────── kestrel_ros (ROS 2 node) ─────────────────────────┐
+               ┌──────────────────────── turkey_ros (ROS 2 node) ─────────────────────────┐
  Orbbec driver │  IR left/right ─┐                                                         │
- (OrbbecSDK_   │  IMU (gyro+acc) ├─► kestrel::System  ──► /odom, TF, /path, /map (grid),   │
+ (OrbbecSDK_   │  IMU (gyro+acc) ├─► turkey::System  ──► /odom, TF, /path, /map (grid),   │
   ROS2)        │  depth (opt.)   │                         /voxels, /changes, /loops       │
                │  semantic mask ─┘   (optional external dynamic-object mask)               │
                └───────────────────────────────────────────────────────────────────────────┘
 
- kestrel_core (pure C++17, no ROS dependency)
+ turkey_core (pure C++17, no ROS dependency)
  ┌──────────────┐  FeatureFrame  ┌──────────────────────────┐  Keyframes  ┌───────────────────────────┐
  │  Front-end   │ ─────────────► │  Sliding-window VIO      │ ──────────► │  Map manager (own thread) │
  │ stereo KLT,  │                │  IMU preintegration,     │             │  • BoW place recognition  │
@@ -49,7 +49,7 @@ Indoor is the primary target; outdoor (sunlight, longer depth range) is a suppor
 
 **Design rules**
 
-* `kestrel_core` never includes ROS headers. The same code runs from the ROS node, offline dataset
+* `turkey_core` never includes ROS headers. The same code runs from the ROS node, offline dataset
   runners and unit tests.
 * Each module has one header, one source file, one test file and one tutorial chapter.
 * Every algorithm cites its source paper, with equation references in comments where useful.
@@ -58,9 +58,9 @@ Indoor is the primary target; outdoor (sunlight, longer depth range) is a suppor
 **Dependencies:** Eigen 3.4, OpenCV 4.6, **GTSAM 4.2** (ROS-packaged), yaml-cpp, GoogleTest, and ROS 2 **Jazzy**; FBoW (M5, built from a pinned commit; chosen for speed and a permissive license — DBoW2/3 require notifying their author on redistribution) and later OctoMap (M8).
 All of these are **inside the Docker image**, never on the host. No deep-learning runtime is required. Learned components are optional plug-ins.
 
-**Library policy:** common functionality comes from established, well-tested libraries; Kestrel code is written only where there is a compelling reason (clarity, simplicity, performance or tutorial value), and that reason is stated in the file's TUTORIAL NOTE. The theory chapters still derive everything, so the libraries are not black boxes.
+**Library policy:** common functionality comes from established, well-tested libraries; Turkey code is written only where there is a compelling reason (clarity, simplicity, performance or tutorial value), and that reason is stated in the file's TUTORIAL NOTE. The theory chapters still derive everything, so the libraries are not black boxes.
 
-| Need | Library | Kestrel writes |
+| Need | Library | Turkey writes |
 |------|---------|----------------|
 | Rotations, poses, Lie-group calculus | GTSAM (`Rot3`, `Pose3`, `NavState`) | nothing |
 | IMU preintegration | GTSAM `PreintegratedCombinedMeasurements` (Forster et al.'s reference implementation) | YAML → parameters; IMU stream cut at frame times |
@@ -90,7 +90,7 @@ All of these are **inside the Docker image**, never on the host. No deep-learnin
 | **Loop closure** | ORB descriptors on keyframes → **FBoW** bag of words (vocabulary trained on our data; pluggable) → temporal-consistency check → descriptor matching + **PnP-RANSAC** (OpenCV) against stereo-triangulated 3D points → **GTSAM pose graph** with robust loop edges, in a dedicated thread | Gálvez-López & Tardós (DBoW2); Qin et al. (VINS pose graph) |
 | Multi-session / relocalization | Each tracking run is a *sequence*. A loaded prior map is a fixed sequence. Live sequences merge on a verified cross-sequence loop. Tracking loss starts a new sequence instead of losing the map. | Same approach as VINS-Fusion map merging and the ORB-SLAM3 Atlas |
 | Changing environment (long-term) | A **persistence filter** per map point (Rosen, Mason & Leonard, ICRA 2016): a Bayesian survival estimate from detections and misses, using depth to tell "occluded" from "gone". Low-persistence points are pruned; stale keyframes leave place recognition. | Principled removal of objects that moved or disappeared |
-| Dense map | **OctoMap** occupancy (clamped log-odds, so it can change back; built-in ray casting) fed with keyframe depth. Kestrel adds appeared/disappeared change events, the 2D `OccupancyGrid` projection for Nav2, and rebuilds after large loop corrections. | Hornung et al. (OctoMap); clamping keeps the map responsive to change |
+| Dense map | **OctoMap** occupancy (clamped log-odds, so it can change back; built-in ray casting) fed with keyframe depth. Turkey adds appeared/disappeared change events, the 2D `OccupancyGrid` projection for Nav2, and rebuilds after large loop corrections. | Hornung et al. (OctoMap); clamping keeps the map responsive to change |
 
 ---
 
@@ -118,7 +118,7 @@ docker/
 | `run --rm build` | colcon build of the repo (source bind-mounted, build cache in a named volume) |
 | `run --rm test` | colcon test + ctest + GoogleTest results |
 | `run --rm euroc MH_01_easy` | downloads (once, into a `datasets` volume), runs and evaluates a EuRoC sequence, writes plots to `./results` |
-| `up slam` | camera driver + Kestrel node on real hardware (`--privileged`, `/dev/bus/usb`, host network for DDS) |
+| `up slam` | camera driver + Turkey node on real hardware (`--privileged`, `/dev/bus/usb`, host network for DDS) |
 | `up rviz` | RViz in a container, using X11/Wayland forwarding (or Foxglove Studio via the browser, which needs no display plumbing) |
 | `run --rm shell` | interactive dev shell with everything installed |
 
@@ -133,7 +133,7 @@ docker/
 ## 5. Repository layout
 
 ```
-kestrel_slam/
+turkey_slam/
 ├── README.md                      quick start (docker compose), results table
 ├── docker/  .devcontainer/        see §4
 ├── docs/
@@ -145,12 +145,12 @@ kestrel_slam/
 │   ├── hardware/gemini_335lg.md   driver setup, laser/interleave, Kalibr calibration (in Docker)
 │   ├── benchmarks.md              procedure + results
 │   └── tutorial/                  00_overview … 12_lifelong_mapping (one chapter per module)
-├── kestrel_core/                  ament_cmake package; also builds with plain CMake
-│   ├── include/kestrel/{common,sensors,imu,frontend,estimator,loop,mapping,io}/
+├── turkey_core/                  ament_cmake package; also builds with plain CMake
+│   ├── include/turkey/{common,sensors,imu,frontend,estimator,loop,mapping,io}/
 │   ├── src/  apps/ (run_euroc, run_tumvi, train_vocabulary)  test/
-├── kestrel_interfaces/            SaveMap.srv, LoadMap.srv, ResetMap.srv
-├── kestrel_ros/                   node, launch (gemini_335lg, bag replay), config, rviz
-├── kestrel_capture/               rosbag recorder + live data-quality monitor (M0)
+├── turkey_interfaces/            SaveMap.srv, LoadMap.srv, ResetMap.srv
+├── turkey_ros/                   node, launch (gemini_335lg, bag replay), config, rviz
+├── turkey_capture/               rosbag recorder + live data-quality monitor (M0)
 └── tools/                         evaluate.py (evo wrapper), plot scripts
 ```
 
@@ -163,7 +163,7 @@ Each milestone ends in a commit whose tests pass in `docker compose run --rm tes
 
 ### M0 — Scaffolding + Docker
 Dockerfile (base/dev/runtime stages), compose services, devcontainer, CMake/ament packages, config
-loader, logging, CI workflow, `.clang-format`, license, and **`kestrel_capture`**, a rosbag
+loader, logging, CI workflow, `.clang-format`, license, and **`turkey_capture`**, a rosbag
 recorder for the Gemini 335Lg with a live data-quality monitor (added so real data can be
 collected in parallel with development). Also: `docs/theory/` and `docs/REFERENCES.md`, the
 teaching material the module chapters build on.
@@ -171,7 +171,7 @@ teaching material the module chapters build on.
 
 ### M1 — Sensor models on proven libraries
 GTSAM (poses, IMU preintegration, rectified stereo camera) and OpenCV (lens models, stereo
-rectification) are integrated behind small Kestrel adapters: YAML → GTSAM IMU parameters, IMU
+rectification) are integrated behind small Turkey adapters: YAML → GTSAM IMU parameters, IMU
 stream cut and interpolated at frame times, and a `StereoRig` that rectifies feature points and
 keeps the camera–IMU frames consistent.
 ✅ GTSAM toolchain smoke test (Eigen alignment, iSAM2); IMU prediction matches GTSAM's analytic
@@ -219,7 +219,7 @@ rebuild after loop correction.
 ✅ An object inserted and then removed produces appeared/disappeared events; the 2D grid matches the voxels.
 
 ### M9 — ROS 2 integration
-`kestrel_ros` node with:
+`turkey_ros` node with:
 * time-synced IR pair, IMU, and optional depth and mask inputs;
 * high-rate IMU-propagated odometry and the full TF tree;
 * publishers for path, landmarks, voxels, changes, grid and loop markers;

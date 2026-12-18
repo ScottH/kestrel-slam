@@ -1,13 +1,13 @@
 # 06 — Sliding-Window Visual–Inertial Odometry
 
-> **Why this chapter exists.** This is the heart of Kestrel. It combines the camera model
+> **Why this chapter exists.** This is the heart of Turkey. It combines the camera model
 > ([Ch. 02](02_cameras_and_stereo.md)), IMU preintegration ([Ch. 03](03_imu_and_preintegration.md))
 > and nonlinear least squares ([Ch. 05](05_nonlinear_least_squares.md)) into an estimator that runs
 > in real time forever, by optimizing only a **window** of recent keyframes and summarizing
 > everything older in a **prior**.
 
 Primary references: **[Leutenegger15]** (OKVIS, keyframe-based VIO with marginalization),
-**[Qin18]** (VINS-Mono, whose structure Kestrel follows most closely), **[Sibley10]**,
+**[Qin18]** (VINS-Mono, whose structure Turkey follows most closely), **[Sibley10]**,
 **[DongSi11]** (fixed-lag smoothing and its consistency), **[Huang10]**, **[Hesch14]** (FEJ,
 observability), **[Kelly11]** (observability of VIO), **[Strasdat12]** (why optimization beats
 filtering at equal cost), **[Mourikis07]** (MSCKF, the filtering alternative).
@@ -86,7 +86,7 @@ There are three variants:
   This is the stereo constraint that fixes metric depth immediately.
 
 The Jacobians follow from the chain rule and the two derivative examples in
-[Ch. 01](01_lie_groups.md) §3.2. Kestrel will use Ceres automatic differentiation and verify the
+[Ch. 01](01_lie_groups.md) §3.2. Turkey will use Ceres automatic differentiation and verify the
 result numerically.
 
 ### 3.2 IMU factor
@@ -186,7 +186,7 @@ inconsistency [Huang10].
 **First-Estimates Jacobians (FEJ).** Evaluate every Jacobian involving a marginalized-connected
 state at its *first* estimate, so all linearizations agree on the null space [Huang10, Hesch14].
 Many optimization-based systems, VINS-Mono included, skip strict FEJ and accept slight
-inconsistency because re-linearization buys accuracy. Kestrel will start the same way, and the
+inconsistency because re-linearization buys accuracy. Turkey will start the same way, and the
 benchmark milestone (M10) includes an FEJ experiment.
 
 **Gauge in practice.** The window has no factor fixing absolute position or yaw, so they are
@@ -194,7 +194,7 @@ anchored by the prior, and at start-up by fixing the first pose's position and y
 closure pose graph ([Ch. 08](08_place_recognition_and_loop_closure.md)) works in exactly these
 four unobservable dimensions, which is why its corrections never fight the VIO.
 
-### 6.1 A test that catches fake information (found in Kestrel)
+### 6.1 A test that catches fake information (found in Turkey)
 
 The covariance of the newest keyframe says what the estimator believes it knows. On the
 synthetic circle the start prior fixes yaw to σ = 0.57°. Nothing afterwards measures absolute
@@ -219,7 +219,7 @@ Lesson: priors on *every* landmark are not "weak" in aggregate. Put a gauge-free
 iSAM2 returns marginals cheaply only for variables at the root of its Bayes tree. The fixed-lag
 smoother orders the variables it will marginalize next first, so the newest keyframe is often
 not at the root. Asking iSAM2 for its 15×15 marginal took ~50 ms per keyframe, as long as the
-tracking itself. Kestrel therefore takes a **snapshot** instead
+tracking itself. Turkey therefore takes a **snapshot** instead
 (`VioEstimator::covarianceInput()`): the window's factors, including the marginalization
 priors, and the current estimate, which costs only pointer copies. Another thread
 (`computeKeyframeCovariance()`) then re-eliminates it with the newest pose, velocity and bias
@@ -233,7 +233,7 @@ preintegration it uses for the pose: Σ = H₁ Σ_kf H₁ᵀ + H₂ Σ_bias H₂
 ## 7. Stereo-inertial initialization
 
 Monocular VIO must recover scale, gravity and velocity from motion, which is delicate. Stereo
-gives metric depth immediately, so Kestrel's initializer is simpler:
+gives metric depth immediately, so Turkey's initializer is simpler:
 
 1. **Gravity / attitude.** Average the accelerometer over the first frames, while the capture
    procedure asks for a still start. The mean $\bar{\mathbf{a}}$ points "up" in the body frame.
@@ -315,11 +315,11 @@ Measured:
   information-based keyframes. TUM-VI is handheld and never still, so standstill changes nothing
   there.
 
-## 9. In Kestrel
+## 9. In Turkey
 
 The window and marginalization of this chapter are **GTSAM's** `IncrementalFixedLagSmoother`.
 It marginalizes variables older than the lag inside iSAM2, which is the Schur complement
-derived above. Kestrel's `VioEstimator` contributes the policy.
+derived above. Turkey's `VioEstimator` contributes the policy.
 
 | Concept | Where |
 |---------|-------|
@@ -330,8 +330,8 @@ derived above. Kestrel's `VioEstimator` contributes the policy.
 | Prediction gating against the IMU-predicted projection | same, `estimator.gate_reprojection_px` (M3) |
 | Keyframe policy (interval or too few tracked landmarks) | `VioEstimator::process()` (M3) |
 | Static initialization (gravity → roll/pitch; gyro bias only if really still) | `VioEstimator::initializeStatic()` (M3) |
-| Pipeline wiring (IMU buffer → tracker → estimator, outlier feedback, IMU-rate prediction) | `kestrel/odometry.hpp` (M3) |
-| Estimator on its own thread beside the front end; feedback exactly one frame late, so still deterministic | `estimator.pipelined`, `track()` / `start()` / `collect()` in `kestrel/odometry.hpp`; `test/test_odometry.cpp`; [performance.md §5](../performance.md) (M10) |
+| Pipeline wiring (IMU buffer → tracker → estimator, outlier feedback, IMU-rate prediction) | `turkey/odometry.hpp` (M3) |
+| Estimator on its own thread beside the front end; feedback exactly one frame late, so still deterministic | `estimator.pipelined`, `track()` / `start()` / `collect()` in `turkey/odometry.hpp`; `test/test_odometry.cpp`; [performance.md §5](../performance.md) (M10) |
 | Synthetic end-to-end tests (circle, static start, outliers, determinism) | `test/test_vio_estimator.cpp`, `test/sim_world.hpp` (M3) |
 | Real-data runner and scoring | `run_vio`, `tools/evaluate.py`, `tools/regression_report.py`, `tools/analyze_loops.py`; results in `docs/benchmarks.md` |
 

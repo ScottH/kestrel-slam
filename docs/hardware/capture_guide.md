@@ -1,12 +1,12 @@
-# Recording Gemini 335Lg datasets for Kestrel
+# Recording Gemini 335Lg datasets for Turkey
 
 This guide explains how to record rosbags that are useful for developing, calibrating and
-evaluating Kestrel. Everything runs in Docker; nothing needs installing on your laptop.
+evaluating Turkey. Everything runs in Docker; nothing needs installing on your laptop.
 
 ## 1. One-time setup
 
 ```bash
-git clone <this repo> kestrel_slam && cd kestrel_slam
+git clone <this repo> turkey_slam && cd turkey_slam
 docker compose build          # ~10-15 min the first time (builds ROS 2 + the Orbbec driver)
 ```
 

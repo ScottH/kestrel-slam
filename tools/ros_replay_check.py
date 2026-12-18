@@ -4,7 +4,7 @@
 
     # inside the dev container, after `colcon build` (ROS and /ws/install sourced):
     tools/ros_replay_check.py                         # the CI clip (TUM-VI room1, 40 s)
-    tools/ros_replay_check.py --dataset tumvi/room2_512_16 --config kestrel_core/config/tumvi_512.yaml
+    tools/ros_replay_check.py --dataset tumvi/room2_512_16 --config turkey_core/config/tumvi_512.yaml
     tools/ros_replay_check.py --set estimator.pipelined=true --out /data/results/ros_replay_pipelined
 
 Steps:
@@ -16,7 +16,7 @@ Steps:
        * every output topic published (rates and counts in the report),
        * TF: map → odom → base_link present; every frame has exactly ONE parent (no conflicts
          with the driver's / the bag's static transforms),
-       * /kestrel/status: per-frame processing time and node latency (p50 / p95 / max).
+       * /turkey/status: per-frame processing time and node latency (p50 / p95 / max).
 Writes report.md and report.json; exits 1 if anything fails.
 """
 
@@ -32,8 +32,8 @@ import threading
 import time
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-DATA = pathlib.Path(os.environ.get('KESTREL_DATA', '/data'))
-RUN_VIO = os.environ.get('RUN_VIO', '/ws/install/kestrel_core/lib/kestrel_core/run_vio')
+DATA = pathlib.Path(os.environ.get('TURKEY_DATA', '/data'))
+RUN_VIO = os.environ.get('RUN_VIO', '/ws/install/turkey_core/lib/turkey_core/run_vio')
 EVO_PYTHON = os.environ.get('EVO_PYTHON', '/opt/evo/bin/python')
 # Same tolerance as the CI regression test (tools/benchmarks.yaml ci_tolerances): runs that are
 # not bit-identical (calibration through TF, live threads) must be equally accurate.
@@ -46,14 +46,14 @@ COMPARED = ('estimate.tum', 'estimate_map.tum', 'keyframes_map.tum', 'loops.txt'
 TOPICS = {
     '/odom': ('nav_msgs.msg.Odometry', True),
     '/map': ('nav_msgs.msg.OccupancyGrid', True),
-    '/kestrel/status': ('kestrel_interfaces.msg.Status', True),
-    '/kestrel/pose': ('geometry_msgs.msg.PoseStamped', True),
-    '/kestrel/path': ('nav_msgs.msg.Path', True),
-    '/kestrel/pose_graph': ('visualization_msgs.msg.MarkerArray', True),
-    '/kestrel/landmarks': ('sensor_msgs.msg.PointCloud2', True),
-    '/kestrel/voxels': ('sensor_msgs.msg.PointCloud2', True),
-    '/kestrel/map_points': ('sensor_msgs.msg.PointCloud2', True),
-    '/kestrel/changes': ('visualization_msgs.msg.MarkerArray', False),
+    '/turkey/status': ('turkey_interfaces.msg.Status', True),
+    '/turkey/pose': ('geometry_msgs.msg.PoseStamped', True),
+    '/turkey/path': ('nav_msgs.msg.Path', True),
+    '/turkey/pose_graph': ('visualization_msgs.msg.MarkerArray', True),
+    '/turkey/landmarks': ('sensor_msgs.msg.PointCloud2', True),
+    '/turkey/voxels': ('sensor_msgs.msg.PointCloud2', True),
+    '/turkey/map_points': ('sensor_msgs.msg.PointCloud2', True),
+    '/turkey/changes': ('visualization_msgs.msg.MarkerArray', False),
 }
 
 
@@ -76,7 +76,7 @@ class Monitor:
 
         rclpy.init()
         self.rclpy = rclpy
-        self.node = rclpy.create_node('kestrel_replay_monitor')
+        self.node = rclpy.create_node('turkey_replay_monitor')
         self.counts, self.first, self.last = {}, {}, {}
         self.status = []
         self.odom_cov, self.odom_cov_unknown = [], 0
@@ -111,7 +111,7 @@ class Monitor:
                                               c[35] ** 0.5))
                     else:
                         self.odom_cov_unknown += 1
-                if topic == '/kestrel/status':
+                if topic == '/turkey/status':
                     self.status.append((msg.frame_ms, msg.latency_ms, msg.queue_frames,
                                         msg.keyframe, msg.solve_ms, msg.localized))
         return callback
@@ -119,7 +119,7 @@ class Monitor:
     def exercise_services(self, map_path, after_frames=300):
         """Live mode: save the map after `after_frames` frames, load it again (a new session in
         the saved map), and record whether and when the node relocalizes."""
-        from kestrel_interfaces.srv import LoadMap, SaveMap
+        from turkey_interfaces.srv import LoadMap, SaveMap
         self.services = {'save': None, 'load': None, 'relocalized_after_frames': None}
 
         def call(client, request):
@@ -140,8 +140,8 @@ class Monitor:
                 time.sleep(0.1)
             if self.stop:
                 return
-            save = self.node.create_client(SaveMap, '/kestrel/save_map')
-            load = self.node.create_client(LoadMap, '/kestrel/load_map')
+            save = self.node.create_client(SaveMap, '/turkey/save_map')
+            load = self.node.create_client(LoadMap, '/turkey/load_map')
             r = call(save, SaveMap.Request(path=str(map_path)))
             self.services['save'] = bool(r and r.success and pathlib.Path(map_path).exists())
             r = call(load, LoadMap.Request(path=str(map_path)))
@@ -153,7 +153,7 @@ class Monitor:
         threading.Thread(target=run, daemon=True).start()
 
     def relocalized_after_load(self):
-        """Frames from the load until /kestrel/status reported localized again (None: never)."""
+        """Frames from the load until /turkey/status reported localized again (None: never)."""
         with self.lock:
             if self.load_index is None:
                 return None
@@ -261,19 +261,19 @@ def nav2_load(grid_yaml, failures):
     """Nav2's map_server loads the node's grid (M8 exit: "2D grid accepted by Nav2")."""
     import re
     server = subprocess.Popen(['ros2', 'run', 'nav2_map_server', 'map_server', '--ros-args',
-                               '-p', f'yaml_filename:={grid_yaml}', '-r', '__node:=kestrel_check_map_server',
-                               '-r', 'map:=kestrel_check_map'],
+                               '-p', f'yaml_filename:={grid_yaml}', '-r', '__node:=turkey_check_map_server',
+                               '-r', 'map:=turkey_check_map'],
                               stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
     result = 'FAILED'
     try:
         ok = True
         for transition in ('configure', 'activate'):
-            out = subprocess.run(['ros2', 'lifecycle', 'set', '/kestrel_check_map_server',
+            out = subprocess.run(['ros2', 'lifecycle', 'set', '/turkey_check_map_server',
                                   transition], capture_output=True, text=True, timeout=30)
             ok = ok and 'successful' in out.stdout.lower()
         echo = subprocess.run(['ros2', 'topic', 'echo', '--once', '--qos-durability',
                                'transient_local', '--qos-reliability', 'reliable',
-                               '/kestrel_check_map', '--field', 'info'],
+                               '/turkey_check_map', '--field', 'info'],
                               capture_output=True, text=True, timeout=30)
         width = re.search(r'width: (\d+)', echo.stdout)
         height = re.search(r'height: (\d+)', echo.stdout)
@@ -308,12 +308,12 @@ def check_tf(parents, failures):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('--dataset', default='ci/tumvi_room1_40s', help='under $KESTREL_DATA/datasets')
-    ap.add_argument('--config', default='kestrel_core/config/tumvi_512.yaml')
+    ap.add_argument('--dataset', default='ci/tumvi_room1_40s', help='under $TURKEY_DATA/datasets')
+    ap.add_argument('--config', default='turkey_core/config/tumvi_512.yaml')
     ap.add_argument('--set', action='append', default=[], metavar='SECTION.KEY=VALUE',
                     help='override a config value for both runs (YAML value), e.g. '
                     'estimator.pipelined=true')
-    ap.add_argument('--bag', type=pathlib.Path, help='default: $KESTREL_DATA/bags/<dataset name>')
+    ap.add_argument('--bag', type=pathlib.Path, help='default: $TURKEY_DATA/bags/<dataset name>')
     ap.add_argument('--out', type=pathlib.Path, default=DATA / 'results' / 'ros_replay_check')
     ap.add_argument('--rate', default='1.0', help='bag playback rate (results do not depend on it)')
     ap.add_argument('--calibration', default='yaml', choices=('yaml', 'camera_info'))
@@ -326,7 +326,7 @@ def main() -> int:
     a = ap.parse_args()
     # Own ROS graph (as `slam --bag`): another replay or a live driver on the same domain would mix
     # its messages into this one. Set before the monitor's rclpy.init() and the launch start.
-    if os.environ.get('KESTREL_REPLAY_DOMAIN', 'private') != 'shared':
+    if os.environ.get('TURKEY_REPLAY_DOMAIN', 'private') != 'shared':
         os.environ['ROS_DOMAIN_ID'] = str(50 + os.getpid() % 50)
         os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
 
@@ -362,7 +362,7 @@ def main() -> int:
     if rc != 0:
         failures.append(f'run_vio failed ({rc}), see offline.log')
 
-    print('ROS: bag replay through kestrel_node', flush=True)
+    print('ROS: bag replay through turkey_node', flush=True)
     for f in COMPARED:
         (ros / f).unlink(missing_ok=True)
     monitor = Monitor()
@@ -371,7 +371,7 @@ def main() -> int:
     t0 = time.monotonic()
     with open(a.out / 'ros.log', 'w') as log:
         launch = subprocess.run(
-            ['ros2', 'launch', 'kestrel_ros', 'bag.launch.py', f'bag:={bag}',
+            ['ros2', 'launch', 'turkey_ros', 'bag.launch.py', f'bag:={bag}',
              f'config_file:={config}', f'output_dir:={ros}', f'rate:={a.rate}',
              f'calibration:={a.calibration}',
              *([] if a.mode == 'deterministic' else

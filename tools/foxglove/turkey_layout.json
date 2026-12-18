@@ -1,0 +1,397 @@
+{
+  "configById": {
+    "3D!turkey": {
+      "cameraState": {
+        "distance": 10,
+        "perspective": true,
+        "phi": 55,
+        "thetaOffset": 45,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.1,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "followTf": "body",
+      "scene": {},
+      "transforms": {},
+      "topics": {
+        "/vio/path": {
+          "visible": true
+        },
+        "/groundtruth/path": {
+          "visible": true
+        },
+        "/vio/landmarks": {
+          "visible": true,
+          "pointSize": 3,
+          "colorField": "z"
+        },
+        "/vio/camera": {
+          "visible": true
+        },
+        "/vio/pose": {
+          "visible": true
+        },
+        "/vio/factors": {
+          "visible": true
+        },
+        "/slam/graph": {
+          "visible": true
+        },
+        "/slam/path": {
+          "visible": true
+        },
+        "/map/voxels": {
+          "visible": false,
+          "pointSize": 6,
+          "pointShape": "square",
+          "colorMode": "rgba-fields",
+          "decayTime": 0
+        },
+        "/map/grid": {
+          "visible": false,
+          "colorMode": "gradient",
+          "colorField": "occupancy",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#e8f4ffcc",
+            "#202020ff"
+          ],
+          "frameLocked": true
+        },
+        "/map/changes": {
+          "visible": true
+        },
+        "/map/points": {
+          "visible": false,
+          "pointSize": 3,
+          "colorMode": "gradient",
+          "colorField": "persistence",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#ff3030ff",
+            "#30e060ff"
+          ]
+        }
+      },
+      "layers": {
+        "grid": {
+          "visible": true,
+          "layerId": "foxglove.Grid",
+          "frameId": "world",
+          "size": 20,
+          "divisions": 20
+        }
+      }
+    },
+    "Image!turkey": {
+      "imageMode": {
+        "imageTopic": "/camera/left/image",
+        "annotations": {
+          "/camera/left/features": {
+            "visible": true
+          }
+        }
+      }
+    },
+    "Plot!features": {
+      "title": "Front end",
+      "paths": [
+        {
+          "value": "/vio/stats.features",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.stereo_matched",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.detected",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.lost_fb",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.lost_ransac",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.lost_klt",
+          "enabled": true
+        }
+      ]
+    },
+    "Plot!estimator": {
+      "title": "Estimator / factor graph",
+      "paths": [
+        {
+          "value": "/vio/factor_stats.visual_factors",
+          "enabled": true
+        },
+        {
+          "value": "/vio/factor_stats.imu_factors",
+          "enabled": true
+        },
+        {
+          "value": "/vio/factor_stats.landmarks",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.new_landmarks",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.outliers",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.loops",
+          "enabled": true
+        }
+      ]
+    },
+    "Plot!timing": {
+      "title": "Timing [ms]",
+      "paths": [
+        {
+          "value": "/vio/stats.frame_ms",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.frontend_ms",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.solve_ms",
+          "enabled": true
+        }
+      ]
+    },
+    "Plot!error": {
+      "title": "Error vs. ground truth [m] / speed [m/s]",
+      "paths": [
+        {
+          "value": "/vio/stats.error_m",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.speed_mps",
+          "enabled": true
+        }
+      ]
+    },
+    "Plot!bias": {
+      "title": "IMU bias",
+      "paths": [
+        {
+          "value": "/vio/stats.bias_gyr.x",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.bias_gyr.y",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.bias_gyr.z",
+          "enabled": true
+        },
+        {
+          "value": "/vio/stats.bias_acc.x",
+          "enabled": false
+        },
+        {
+          "value": "/vio/stats.bias_acc.y",
+          "enabled": false
+        },
+        {
+          "value": "/vio/stats.bias_acc.z",
+          "enabled": false
+        }
+      ]
+    },
+    "RosOut!log": {
+      "topicToRender": "/log"
+    },
+    "3D!map": {
+      "cameraState": {
+        "distance": 25,
+        "perspective": false,
+        "phi": 15,
+        "thetaOffset": 0,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.1,
+        "far": 5000
+      },
+      "followMode": "follow-none",
+      "followTf": "map",
+      "scene": {},
+      "transforms": {},
+      "topics": {
+        "/map/voxels": {
+          "visible": true,
+          "pointSize": 6,
+          "pointShape": "square",
+          "colorMode": "rgba-fields",
+          "decayTime": 0
+        },
+        "/map/grid": {
+          "visible": true,
+          "colorMode": "gradient",
+          "colorField": "occupancy",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#e8f4ffcc",
+            "#202020ff"
+          ],
+          "frameLocked": true
+        },
+        "/map/changes": {
+          "visible": true
+        },
+        "/map/points": {
+          "visible": false,
+          "pointSize": 3,
+          "colorMode": "gradient",
+          "colorField": "persistence",
+          "minValue": 0,
+          "maxValue": 1,
+          "gradient": [
+            "#ff3030ff",
+            "#30e060ff"
+          ]
+        },
+        "/slam/path": {
+          "visible": true
+        },
+        "/slam/graph": {
+          "visible": false
+        },
+        "/vio/camera": {
+          "visible": true
+        }
+      },
+      "layers": {
+        "grid": {
+          "visible": false,
+          "layerId": "foxglove.Grid",
+          "frameId": "map",
+          "size": 20,
+          "divisions": 20
+        }
+      }
+    },
+    "Plot!map": {
+      "title": "Map (voxels, changes, persistence)",
+      "paths": [
+        {
+          "value": "/map/stats.occupied_voxels",
+          "enabled": true
+        },
+        {
+          "value": "/map/stats.appeared",
+          "enabled": true
+        },
+        {
+          "value": "/map/stats.disappeared",
+          "enabled": true
+        },
+        {
+          "value": "/map/stats.points_pruned",
+          "enabled": true
+        },
+        {
+          "value": "/map/stats.integration_ms",
+          "enabled": true
+        },
+        {
+          "value": "/map/stats.rebuilds",
+          "enabled": true
+        }
+      ]
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "splitPercentage": 50,
+    "first": {
+      "direction": "column",
+      "splitPercentage": 55,
+      "first": "3D!turkey",
+      "second": {
+        "direction": "row",
+        "splitPercentage": 65,
+        "first": "3D!map",
+        "second": "RosOut!log"
+      }
+    },
+    "second": {
+      "direction": "column",
+      "splitPercentage": 45,
+      "first": "Image!turkey",
+      "second": {
+        "direction": "column",
+        "first": {
+          "direction": "row",
+          "first": "Plot!features",
+          "second": "Plot!estimator"
+        },
+        "second": {
+          "direction": "row",
+          "first": {
+            "direction": "row",
+            "first": "Plot!timing",
+            "second": "Plot!error"
+          },
+          "second": {
+            "direction": "column",
+            "first": "Plot!bias",
+            "second": "Plot!map"
+          },
+          "splitPercentage": 66
+        }
+      }
+    }
+  }
+}

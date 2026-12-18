@@ -62,7 +62,7 @@ def main() -> int:
     chains = {c['name']: c['sessions'] for c in registry['lifelong']}
     if args.chains:
         chains = {k: v for k, v in chains.items() if k in args.chains}
-    commit = os.environ.get('KESTREL_COMMIT') or rr.git('rev-parse', '--short', 'HEAD')
+    commit = os.environ.get('TURKEY_COMMIT') or rr.git('rev-parse', '--short', 'HEAD')
     now = datetime.datetime.now()
     root = rr.RESULTS.parent / 'lifelong' / f"{now:%Y%m%d_%H%M%S}_{commit}"
 
@@ -110,7 +110,7 @@ def main() -> int:
     def f(v, p='{:.3f}'):
         return '–' if v is None else p.format(v)
 
-    lines = [f'# Kestrel lifelong-mapping report — {now:%Y-%m-%d %H:%M}', '',
+    lines = [f'# Turkey lifelong-mapping report — {now:%Y-%m-%d %H:%M}', '',
              f'Commit `{commit}`. Each session starts in the map saved by the previous one.', '',
              '| Chain | # | Sequence | Relocalized after [s] | Cross-session RMSE [m] | '
              'Map: keyframes (with features) | Map: 3D points | Map file [MB] | '

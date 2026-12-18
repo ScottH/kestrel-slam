@@ -7,14 +7,14 @@ their papers' tables, with citations, never from memory.
 ## How to reproduce
 
 ```bash
-export KESTREL_DATA_DIR=~/code/kestrel_slam/data   # datasets under $KESTREL_DATA_DIR/datasets
+export TURKEY_DATA_DIR=~/code/turkey_slam/data   # datasets under $TURKEY_DATA_DIR/datasets
 docker compose run --rm build
-docker compose run --rm shell /ws/src/kestrel_slam/tools/regression_report.py   # all registered sequences
+docker compose run --rm shell /ws/src/turkey_slam/tools/regression_report.py   # all registered sequences
 ```
 
 TUM-VI "euroc" exports (512×512, 16-bit) are available from
 `https://cdn2.vision.in.tum.de/tumvi/exported/euroc/512_16/dataset-room<N>_512_16.tar`
-(≈ 1.7 GB each, ~5 MB/s). Extract to `$KESTREL_DATA_DIR/datasets/tumvi/room<N>_512_16/`.
+(≈ 1.7 GB each, ~5 MB/s). Extract to `$TURKEY_DATA_DIR/datasets/tumvi/room<N>_512_16/`.
 
 ## Regression testing
 
@@ -22,15 +22,15 @@ One script produces the summary table for every registered dataset, the same way
 and compares it with the accepted baseline:
 
 ```bash
-export KESTREL_DATA_DIR=~/code/kestrel_slam/data
+export TURKEY_DATA_DIR=~/code/turkey_slam/data
 docker compose run --rm build
-docker compose run --rm shell /ws/src/kestrel_slam/tools/regression_report.py
+docker compose run --rm shell /ws/src/turkey_slam/tools/regression_report.py
 ```
 
 * **Registry:** `tools/benchmarks.yaml` lists the sequences (dataset folder, config, group) and
   the regression tolerances. **To add a dataset**, add one line there. Sequences whose data is
   missing on a machine are skipped and listed as such.
-* **Report:** each run writes `$KESTREL_DATA_DIR/results/regression/reports/<date>_<commit>/`
+* **Report:** each run writes `$TURKEY_DATA_DIR/results/regression/reports/<date>_<commit>/`
   with `report.md` (summary table with mean/median/max rows plus the regression check),
   `summary.json` (all numbers, commit, machine) and per-sequence results (trajectories,
   `loops.txt`, plots). `results/regression/latest.md` is always the newest report.
@@ -54,13 +54,13 @@ Every push runs `regression_report.py --ci` after the unit tests. It uses the fi
 room1 (800 stereo frames, about 20 loop closures). On a GitHub runner the step takes about 60 s, and the numbers match the laptop baseline to the millimetre.
 
 * **Data:** clip + vocabulary in one archive, the release asset
-  [`ci-data-v1`](https://github.com/ScottH/kestrel-slam/releases/tag/ci-data-v1). CI checks its
+  [`ci-data-v2`](https://github.com/ScottH/turkey-slam/releases/tag/ci-data-v2). CI checks its
   SHA-256 (pinned in `.github/workflows/ci.yml`) and caches it. To run it locally:
   ```bash
-  curl -fL -o kestrel_ci_data.tar.gz \
-    https://github.com/ScottH/kestrel-slam/releases/download/ci-data-v1/kestrel_ci_data.tar.gz
-  tar -xzf kestrel_ci_data.tar.gz -C $KESTREL_DATA_DIR      # datasets/ci/... + vocabulary/
-  docker compose run --rm shell /ws/src/kestrel_slam/tools/regression_report.py --ci
+  curl -fL -o turkey_ci_data.tar.gz \
+    https://github.com/ScottH/turkey-slam/releases/download/ci-data-v2/turkey_ci_data.tar.gz
+  tar -xzf turkey_ci_data.tar.gz -C $TURKEY_DATA_DIR      # datasets/ci/... + vocabulary/
+  docker compose run --rm shell /ws/src/turkey_slam/tools/regression_report.py --ci
   ```
 * **Checks:** each sequence passes or fails on its own, against `tools/regression_baseline_ci.json`
   and the `ci_tolerances` (ATE +25 % or +1 cm; no new wrong loops or resets; at least half the loop
@@ -68,7 +68,7 @@ room1 (800 stereo frames, about 20 loop closures). On a GitHub runner the step t
   is reported but not checked. The report is attached to the CI run as the `regression-report`
   artifact.
 * **Changing the clip:** run `tools/make_ci_clip.py` (deterministic archive), publish it as a new
-  release (`ci-data-v2`), update `CI_DATA_URL` / `CI_DATA_SHA256` in `ci.yml` and
+  release (`ci-data-v3`), update `CI_DATA_URL` / `CI_DATA_SHA256` in `ci.yml` and
   `ci_sequences`, then run `regression_report.py --ci --update-baseline`.
 * **An intentional change in results** (better or worse) needs `--ci --update-baseline`
   committed in the same PR, just like the full baseline.
@@ -260,7 +260,7 @@ voxels included; every change is false):
   trajectory accuracy is unchanged on all 12 sequences, with the same median frame time. In
   *offline* runs the frame-time p95 rises (98 → 261 ms on gpubox), because integration and
   occasional full rebuilds run inline. Live, they run in the loop-closure thread.
-* MCAP to open in Foxglove with `tools/foxglove/kestrel_layout.json`: re-create it with
+* MCAP to open in Foxglove with `tools/foxglove/turkey_layout.json`: re-create it with
   `run_vio /data/datasets/euroc/V1_02_medium <config> <out> --mcap <out>/v1_02.mcap`
   (`docs/visualization.md`).
 
@@ -406,7 +406,7 @@ while its SLAM result is unchanged.
 ### A large object crossing the view — ablation
 
 `tools/dynamic_ablation.py` at commit `89c5731`. The injected object (`run_vio
---inject-dynamic`, `kestrel/eval/dynamic_overlay.hpp`) is a textured panel 1.5 m away, 40 % × 60 %
+--inject-dynamic`, `turkey/eval/dynamic_overlay.hpp`) is a textured panel 1.5 m away, 40 % × 60 %
 of the image, stereo-consistent, crossing in 4 s every 10 s.
 
 | Sequence | Variant | ATE VIO [m] | ATE SLAM final [m] | Resets | Outliers | Factors removed | Heat-blocked image [%] | Loops | Wrong loops |
@@ -470,7 +470,7 @@ EuRoC MH_01+MH_02 (`train_vocabulary`); TUM-VI is evaluated on places it was not
 
 ## M3: stereo-inertial odometry (VIO only, no loop closure)
 
-Commit: branch `m3` (2026-11-26) · config `kestrel_core/config/tumvi_512.yaml` · x86 laptop CPU
+Commit: branch `m3` (2026-11-26) · config `turkey_core/config/tumvi_512.yaml` · x86 laptop CPU
 inside Docker.
 
 | Sequence | Path [m] | ATE RMSE [m] | RPE 1 m [m] | Resets | ms / frame (median) |
@@ -496,7 +496,7 @@ Notes
 
 ### EuRoC (machine hall)
 
-Config `kestrel_core/config/euroc.yaml` (dataset calibration, default front end). Full sequences
+Config `turkey_core/config/euroc.yaml` (dataset calibration, default front end). Full sequences
 from frame 0; both start with the drone being picked up, which the motion-aware initialization
 detects.
 
@@ -507,7 +507,7 @@ detects.
 
 At 752×480 the p95 frame time (~92 ms) exceeds the 50 ms budget of 20 Hz: the keyframe solve
 (median ≈ 50 ms) is the bottleneck. Performance work is scheduled (M10). Reproduce with
-`run_vio /data/datasets/euroc/MH_01_easy /ws/src/kestrel_slam/kestrel_core/config/euroc.yaml
+`run_vio /data/datasets/euroc/MH_01_easy /ws/src/turkey_slam/turkey_core/config/euroc.yaml
 /data/results/euroc_MH_01_easy` and `tools/evaluate.py`.
 
 ### Tuning log (room1)

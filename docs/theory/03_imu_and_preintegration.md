@@ -1,6 +1,6 @@
 # 03 — IMU Modelling and Preintegration
 
-> **Why this chapter exists.** The IMU makes Kestrel robust. Gravity makes roll and pitch
+> **Why this chapter exists.** The IMU makes Turkey robust. Gravity makes roll and pitch
 > observable, and the IMU bridges motion blur, textureless walls, and moments when a large moving
 > object fills the view. It only helps if we model it honestly (noise, biases) and fold hundreds of
 > samples per second into an optimizer that runs at keyframe rate. **Preintegration** does that
@@ -41,7 +41,7 @@ $$
 **Sanity check of the sign.** With $\mathbf{g}_W = (0,0,-g)$ and the IMU at rest and level
 ($\mathbf{a}_W = 0$, $\mathbf{R} = \mathbf{I}$), $\tilde{\mathbf{a}} = (0, 0, +g)$. A resting
 accelerometer reads **+9.81 m/s² upward**. That reading is the reaction force of the table, not
-gravity itself. The `kestrel_capture` monitor checks $\|\tilde{\mathbf{a}}\|\approx g$ for this
+gravity itself. The `turkey_capture` monitor checks $\|\tilde{\mathbf{a}}\|\approx g$ for this
 reason.
 
 ### 2.1 Noise: densities and random walks
@@ -49,7 +49,7 @@ reason.
 $\mathbf{n}_g, \mathbf{n}_a$ are modelled as continuous-time white noise with **noise densities**
 $\sigma_g$ [rad/s/√Hz] and $\sigma_a$ [m/s²/√Hz]. The biases follow random walks driven by white
 noise with densities $\sigma_{bg}$ [rad/s²/√Hz] and $\sigma_{ba}$ [m/s³/√Hz]. These four numbers
-are the `imu:` section of the Kestrel config, in the same units as Kalibr's `imu.yaml`.
+are the `imu:` section of the Turkey config, in the same units as Kalibr's `imu.yaml`.
 
 **Discretization at sample period $\Delta t$** (rate $1/\Delta t$):
 
@@ -75,7 +75,7 @@ variance $\sigma^2(\tau)$. On a log–log plot of the **Allan deviation** $\sigm
 * a slope of **+1/2** is the rate random walk. Read $\sigma_{bg}$ at $\tau = 3$ s on that line.
 
 Datasheet values are optimistic for a sensor mounted on a vibrating robot. Practitioners
-commonly inflate both densities by a factor of 2–10 for the estimator. The Kestrel defaults are
+commonly inflate both densities by a factor of 2–10 for the estimator. The Turkey defaults are
 already conservative.
 
 ---
@@ -159,7 +159,7 @@ $$
 \qquad \boldsymbol\Sigma_{ii} = \mathbf{0}.
 $$
 
-Kestrel (like VINS-Mono) propagates a **15-dimensional** error state that also includes the two
+Turkey (like VINS-Mono) propagates a **15-dimensional** error state that also includes the two
 bias errors, so the bias random walk enters the same covariance. It also uses **midpoint
 integration**: the average of samples $k$ and $k+1$, rotated by the average of the start and end
 orientations, instead of the zero-order hold above. That reduces discretization error at the
@@ -222,7 +222,7 @@ $$
 where the hatted increments are the bias-corrected values of §6, and the cost is
 $\|\mathbf{r}_{\mathcal{I}_{ij}}\|^2_{\boldsymbol\Sigma_{ij}}$. The ordering
 $(\delta\mathbf{p}, \delta\boldsymbol\phi, \delta\mathbf{v}, \delta\mathbf{b}_a, \delta\mathbf{b}_g)$
-follows VINS-Mono. Kestrel keeps it so that the 15×15 covariance blocks line up with the
+follows VINS-Mono. Turkey keeps it so that the 15×15 covariance blocks line up with the
 residual blocks.
 
 **Note on conventions.** VINS-Mono's code uses a vector $\mathbf{G} = (0, 0, +g)$ and writes
@@ -233,20 +233,20 @@ $2\,\mathrm{vec}(\cdot)$ of the quaternion product instead of the exact Log
 
 ---
 
-## 8. In Kestrel
+## 8. In Turkey
 
 Preintegration itself is **GTSAM's** `PreintegratedCombinedMeasurements`, the reference
-implementation of [Forster17] by the paper's authors. Kestrel adds the two pieces a library cannot
+implementation of [Forster17] by the paper's authors. Turkey adds the two pieces a library cannot
 know about: the units of *your* noise model, and how *your* IMU stream lines up with camera frames.
 
 | Concept | Where |
 |---------|-------|
 | Noise parameters (continuous-time densities, Kalibr units) | `imu:` section of the config (`config.hpp`) |
-| Densities → GTSAM covariances, z-up gravity | `kestrel::makeImuParams()` in `kestrel/imu/imu.hpp` (M1) |
-| Cutting the IMU stream at frame times (boundary interpolation, midpoint rule) | `kestrel::integrateImu()` (M1) |
+| Densities → GTSAM covariances, z-up gravity | `turkey::makeImuParams()` in `turkey/imu/imu.hpp` (M1) |
+| Cutting the IMU stream at frame times (boundary interpolation, midpoint rule) | `turkey::integrateImu()` (M1) |
 | Preintegrated deltas, covariance, bias Jacobians, bias correction | `gtsam::PreintegratedCombinedMeasurements` (`deltaXij()`, `preintMeasCov()`, `biasCorrectedDelta()`) |
 | IMU factor with bias random walk | `gtsam::CombinedImuFactor`: **planned (M3)** |
-| Tests: analytic-trajectory accuracy, second-order convergence, interval splitting, **Monte-Carlo covariance check** | `kestrel_core/test/test_imu.cpp` (M1) |
+| Tests: analytic-trajectory accuracy, second-order convergence, interval splitting, **Monte-Carlo covariance check** | `turkey_core/test/test_imu.cpp` (M1) |
 
 > **Convention trap: state ordering.** GTSAM's preintegrated covariance (`preintMeasCov()`) is
 > ordered $[\delta\boldsymbol\theta, \delta\mathbf{p}, \delta\mathbf{v}, \delta\mathbf{b}_a, \delta\mathbf{b}_g]$,

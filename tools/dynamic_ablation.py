@@ -14,7 +14,7 @@ For each sequence of tools/benchmarks.yaml it runs run_vio four ways:
     oracle     the same, plus the object's true pixels as external mask (perfect segmentation)
 
 and writes a table of ATE (VIO and final SLAM), resets and M4 statistics to
-<results>/dynamic_ablation/<date>_<commit>/report.md. The object (kestrel/eval/dynamic_overlay.hpp)
+<results>/dynamic_ablation/<date>_<commit>/report.md. The object (turkey/eval/dynamic_overlay.hpp)
 is a textured panel 1.5 m away, 40 % × 60 % of the image, crossing in 4 s every 10 s: the "large
 mover" regime of theory ch. 07. Expectation: on ≈ clean, off clearly worse, oracle ≈ clean.
 """
@@ -49,7 +49,7 @@ def main() -> int:
 
     registry = yaml.safe_load((rr.REPO / 'tools' / 'benchmarks.yaml').read_text())
     by_name = {s['name']: s for s in registry['sequences'] + registry.get('ci_sequences', [])}
-    commit = os.environ.get('KESTREL_COMMIT') or rr.git('rev-parse', '--short', 'HEAD')
+    commit = os.environ.get('TURKEY_COMMIT') or rr.git('rev-parse', '--short', 'HEAD')
     now = datetime.datetime.now()
     out_root = rr.RESULTS.parent / 'dynamic_ablation' / f"{now:%Y%m%d_%H%M%S}_{commit}"
 

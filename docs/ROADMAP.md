@@ -1,6 +1,6 @@
-# Kestrel SLAM — Roadmap & Checklist
+# Turkey SLAM — Roadmap & Checklist
 
-This is the **working checklist** for taking Kestrel from scaffolding to a solid, field-tested
+This is the **working checklist** for taking Turkey from scaffolding to a solid, field-tested
 SLAM system. [DEV_PLAN.md](DEV_PLAN.md) explains *why* each piece exists and how it is designed;
 this file tracks *what is done* and *what is next*.
 
@@ -114,10 +114,10 @@ chapters (M11).
 - [x] Multi-stage Dockerfile (base → orbbec driver → dev → builder → runtime)
 - [x] `compose.yaml` services: build, test, shell, capture, foxglove
 - [x] Entrypoint: USB access for Orbbec devices, drop to host uid
-- [x] `kestrel_core`: typed YAML config + validation, logging facade
-- [x] `kestrel_interfaces`: SaveMap / LoadMap / ResetMap
-- [x] `kestrel_ros`: component node stub (config + log bridge)
-- [x] `kestrel_capture`: rosbag recorder (MCAP/zstd) + live quality monitor
+- [x] `turkey_core`: typed YAML config + validation, logging facade
+- [x] `turkey_interfaces`: SaveMap / LoadMap / ResetMap
+- [x] `turkey_ros`: component node stub (config + log bridge)
+- [x] `turkey_capture`: rosbag recorder (MCAP/zstd) + live quality monitor
 - [x] Theory chapters (`docs/theory/`) and `docs/REFERENCES.md`
 - [x] CI workflow, devcontainer, clang-format, Apache-2.0
 
@@ -153,7 +153,7 @@ chapters (M11).
 ## M1 — Sensor models on proven libraries
 
 *Library policy (see DEV_PLAN §2): GTSAM provides poses, Lie-group math and IMU preintegration;
-OpenCV provides lens models and stereo rectification. Kestrel writes only the adapters.*
+OpenCV provides lens models and stereo rectification. Turkey writes only the adapters.*
 
 **Build**
 - [x] Docker image: GTSAM 4.2 (ROS-packaged) replaces Ceres
@@ -162,7 +162,7 @@ OpenCV provides lens models and stereo rectification. Kestrel writes only the ad
 - [x] `StereoRig`: OpenCV stereo rectification (radtan + fisheye) of feature *points*,
       rectified GTSAM `Cal3_S2Stereo`, body → rectified-left extrinsics, triangulation,
       whole-image rectification for debugging
-- [x] Theory chapters 01–03: "In Kestrel" sections point at the GTSAM/OpenCV classes used
+- [x] Theory chapters 01–03: "In Turkey" sections point at the GTSAM/OpenCV classes used
 
 **Verify**
 - [x] GTSAM toolchain smoke test (containers of fixed-size types, incremental iSAM2)
@@ -185,7 +185,7 @@ OpenCV provides lens models and stereo rectification. Kestrel writes only the ad
 ## M2 — Stereo front-end
 
 *OpenCV does the image processing (Shi–Tomasi, pyramidal KLT, fundamental-matrix RANSAC,
-CLAHE); Kestrel's `FeatureTracker` is the policy around it.*
+CLAHE); Turkey's `FeatureTracker` is the policy around it.*
 
 **Build**
 - [x] Shi-Tomasi detection with min-distance spacing; existing tracks thinned longest-first
@@ -221,7 +221,7 @@ CLAHE); Kestrel's `FeatureTracker` is the policy around it.*
 ## M3 — Sliding-window VIO
 
 *GTSAM provides the optimization (fixed-lag iSAM2 smoother, IMU and stereo factors, robust
-noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the wiring.*
+noise); Turkey's `VioEstimator` is the policy, and `VisualInertialOdometry` the wiring.*
 
 **Build**
 - [x] GTSAM `IncrementalFixedLagSmoother` over keyframes with `CombinedImuFactor`s, explicit
@@ -293,7 +293,7 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
   - [x] Clip: first 40 s of TUM-VI room1 (initialization, tracking, ~20 loop closures), cut by
         `tools/make_ci_clip.py` into a reproducible archive (8-bit, bit-identical to what the
         pipeline reads; TUM-VI is CC BY 4.0, attribution in the clip README)
-  - [x] Clip + vocabulary hosted as release asset `ci-data-v1/kestrel_ci_data.tar.gz`; SHA-256
+  - [x] Clip + vocabulary hosted as release asset `ci-data-v2/turkey_ci_data.tar.gz` (v1 until the rename); SHA-256
         pinned in `ci.yml`, cached with `actions/cache` keyed by that checksum
   - [x] `ci_sequences` / `ci_tolerances` in `tools/benchmarks.yaml`; `regression_report.py --ci`
         with its own baseline `tools/regression_baseline_ci.json`; timing is not checked; a
@@ -309,12 +309,12 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
 ## Visualization (Foxglove) — cross-cutting
 
 - [x] Foxglove SDK in the image (pinned, checksummed, x86-64 + aarch64)
-- [x] `kestrel_viz`: live WebSocket + MCAP recording of images, tracks, poses, TF, landmarks,
+- [x] `turkey_viz`: live WebSocket + MCAP recording of images, tracks, poses, TF, landmarks,
       frustum, per-frame stats and log messages (`docs/visualization.md`)
-- [x] `run_vio --foxglove / --mcap / --rate`; layout `tools/foxglove/kestrel_layout.json`
+- [x] `run_vio --foxglove / --mcap / --rate`; layout `tools/foxglove/turkey_layout.json`
 - [x] Loop-closure edges, pose graph, window factor graph and the map-frame trajectory (M5)
 - [x] Voxel map and change regions (M8)
-- [x] The ROS node's topics via foxglove_bridge (`foxglove:=true`), layout `tools/foxglove/kestrel_ros_layout.json` (M9)
+- [x] The ROS node's topics via foxglove_bridge (`foxglove:=true`), layout `tools/foxglove/turkey_ros_layout.json` (M9)
 
 ---
 
@@ -363,13 +363,13 @@ noise); Kestrel's `VioEstimator` is the policy, and `VisualInertialOdometry` the
 ## M5 — Loop closure
 
 *FBoW proposes places, OpenCV verifies them (ORB, PnP-RANSAC), GTSAM optimizes the pose graph
-(iSAM2). Kestrel's `LoopCloser` / `SlamSystem` are the policy and the glue.*
+(iSAM2). Turkey's `LoopCloser` / `SlamSystem` are the policy and the glue.*
 
 **Build**
 - [x] Keyframe ORB extraction + stereo 3D points (sub-pixel: cornerSubPix + LK on the matched row)
 - [x] FBoW in the image (pinned commit; ARM portability patch), behind a pluggable
       `PlaceRecognizer` interface with our inverted index
-- [x] `train_vocabulary`; recipe: EuRoC MH_01+MH_02 → `data/vocabulary/kestrel_orb_k10L5.fbow`
+- [x] `train_vocabulary`; recipe: EuRoC MH_01+MH_02 → `data/vocabulary/turkey_orb_k10L5.fbow`
       (13 s), evaluated on TUM-VI (different places)
 - [x] Normalized BoW score, recent-past exclusion, temporal-consistency check
 - [x] Geometric verification: ratio-tested matching + EPnP-RANSAC + LM refinement, ≥ 80 inliers
@@ -429,7 +429,7 @@ aliasing: repetitive corridors/aisles).
 ## M6 — Multi-session maps & relocalization
 
 **Build**
-- [x] Map serialization (`kestrel/map/keyframe_map.hpp`): keyframes (session, time, pose,
+- [x] Map serialization (`turkey/map/keyframe_map.hpp`): keyframes (session, time, pose,
       keypoints, ORB descriptors, stereo 3D points), pose-graph edges with noise, sessions,
       camera and vocabulary metadata; versioned (v1); OpenCV FileStorage, gzip + base64
 - [ ] Persistence state per map point in the file (with M7)
@@ -442,9 +442,9 @@ aliasing: repetitive corridors/aisles).
       frames come from sessions, which merge on relocalization.
 - [x] `SlamSystem::saveMap / loadMap`, `run_vio --save-map / --load-map`
 - [x] `save_map` / `load_map` / `reset` ROS services (M9; save → load → relocalize tested live)
-- [x] `kestrel_map_view`: a saved map in Foxglove without camera, bag or ROS (MCAP or WebSocket):
+- [x] `turkey_map_view`: a saved map in Foxglove without camera, bag or ROS (MCAP or WebSocket):
       voxels, grid, one coloured path per session, loop edges, map points by persistence
-      (`tools/foxglove/kestrel_map_layout.json`, docs/visualization.md)
+      (`tools/foxglove/turkey_map_layout.json`, docs/visualization.md)
 - [ ] **Localization-only mode** (`mapping.localization_only` / node parameter): the loaded map
       is frozen. No new keyframes join the map or pose graph; no voxel integration, persistence
       updates or map-point changes; no ORB description beyond what relocalization and map-relative
@@ -486,9 +486,9 @@ aliasing: repetitive corridors/aisles).
 
 **Build**
 - [x] Persistence filter (log-space recursion, exponential survival prior, per-observation
-      likelihoods), `kestrel/mapping/persistence_filter.hpp`
+      likelihoods), `turkey/mapping/persistence_filter.hpp`
 - [x] Visibility test, dense stereo depth (OpenCV SGBM): occluded / seen through / surface present;
-      guided ORB re-detection (`kestrel/mapping/persistence_observer.hpp`)
+      guided ORB re-detection (`turkey/mapping/persistence_observer.hpp`)
 - [x] Only observe ≤ 10 s after a verified loop/relocalization, ≤ 1 update per point per 2 s, an
       observation step at most every 0.5 s
 - [x] Pruning of low-persistence points (unused by verification, dropped on save); stale keyframes
@@ -584,14 +584,14 @@ aliasing: repetitive corridors/aisles).
       the camera's TF) next to IR + IMU. Off by default (bag size, USB bandwidth, CPU); check
       that IR + IMU timing and the dropped-frame count do not suffer with them on. The node
       accepts but does not need them; SLAM keeps running on IR stereo.
-- [ ] **Colour map builder** (`kestrel_color_map`, offline): from a saved map's **loop-corrected
+- [ ] **Colour map builder** (`turkey_color_map`, offline): from a saved map's **loop-corrected
       keyframe poses** plus the recording, fuse depth (hardware depth, or SGBM from IR stereo)
       with colour (RGB, or the IR image as grey when there is no colour) into a coloured 3D map:
       TSDF fusion on an established library (Open3D `ScalableTSDFVolume`, or nvblox on the
       Jetson) → coloured point cloud and mesh (PLY). Colour frames are not synchronized with the
       IR keyframes: interpolate the pose at each colour timestamp (keyframes + VIO poses), apply
       `T_body_color`, skip frames with fast rotation (motion blur)
-- [ ] Foxglove: the coloured cloud / mesh in `kestrel_map_view` (`/map/color_cloud`) and a
+- [ ] Foxglove: the coloured cloud / mesh in `turkey_map_view` (`/map/color_cloud`) and a
       lower-resolution live preview from the node; layout + docs
 - [ ] Verify: colour-to-geometry alignment on an office loop (edges of doors, posters within
       ~1–2 voxels), colour/depth extrinsics and time offset checked (or estimated), build time
@@ -720,9 +720,9 @@ of guessing.
 - [x] Calibration from `camera_info` + TF, or YAML (`calibration` switch; equal to 6.5e-13)
 - [x] `base_link → IMU` from the robot's URDF/TF (camera mount arguments in the Gemini launch)
 - [x] Services `~/save_map`, `~/load_map`, `~/reset` (run between frames in the worker)
-- [x] Launch: `gemini_335lg.launch.py` (driver + Kestrel), `bag.launch.py` (replay),
-      `kestrel.launch.py` (node only)
-- [x] Foxglove layout `tools/foxglove/kestrel_ros_layout.json` (RViz is not in the image;
+- [x] Launch: `gemini_335lg.launch.py` (driver + Turkey), `bag.launch.py` (replay),
+      `turkey.launch.py` (node only)
+- [x] Foxglove layout `tools/foxglove/turkey_ros_layout.json` (RViz is not in the image;
       Foxglove covers it)
 - [x] `slam` compose service (camera → SLAM live, or `--bag`)
 - [x] `tools/asl_to_bag.py`: any EuRoC / TUM-VI sequence as a Gemini-layout bag
@@ -752,7 +752,7 @@ of guessing.
 **Exit**
 - [x] Bag replay output identical to the offline runner (all six result files, every CI run)
 - [ ] Live with the camera (**F1**)
-- [ ] Nav2 navigates a goal sequence on the robot using Kestrel's map and TF (**F2**)
+- [ ] Nav2 navigates a goal sequence on the robot using Turkey's map and TF (**F2**)
 
 ---
 
@@ -771,8 +771,8 @@ of guessing.
         Gemini config, on the half-resolution level (laptop: 10.7 → 2.6 ms / frame)
   - [x] Pipeline the estimator with the front end (`estimator.pipelined`, Gemini config):
         feedback one frame late, still deterministic; laptop live worker 16.9 → 14.5 ms / frame
-  - [x] Compiler flags (`tools/compiler_variants.sh`): `-O2` / `-O3` / LTO equal; GTSAM + Kestrel
-        at `x86-64-v3` smoother −10 %, run −1 % → not adopted; Kestrel alone with `-march` vs. apt
+  - [x] Compiler flags (`tools/compiler_variants.sh`): `-O2` / `-O3` / LTO equal; GTSAM + Turkey
+        at `x86-64-v3` smoother −10 %, run −1 % → not adopted; Turkey alone with `-march` vs. apt
         GTSAM crashes. Revisit for Jetson (performance.md §6)
   - [x] Map keyframes and voxel scans by motion, not time (`loop_closure.map_keyframe_*`,
         `mapping.voxel_min_*`; odometry-edge sigmas × √span). Gemini config: 0.15 m / 10° and
@@ -871,7 +871,7 @@ large AprilTags at surveyed positions; they give point checks along the path.
 - [ ] **D2** `calib_imu`: AprilGrid with full 6-axis excitation at `imu_rate:=500hz` → Kalibr
       camera–IMU extrinsics and time offset
 - [ ] **D3** `imu_static`: 2–3 h untouched, `fps:=5 record_depth:=false` → Allan variance
-- [ ] Run Kalibr in Docker; commit the results as `kestrel_ros/config/<serial>.yaml`
+- [ ] Run Kalibr in Docker; commit the results as `turkey_ros/config/<serial>.yaml`
 - [ ] Compare with factory calibration (driver `camera_info` / TF) and document the differences
 
 ### Odometry & loop closure (M2–M5)
@@ -924,7 +924,7 @@ large AprilTags at surveyed positions; they give point checks along the path.
 Live tests on the real system. Record a bag of every field test (the capture tool can run
 alongside) so failures can be replayed offline.
 
-- [ ] **F1 — Handheld live**: run Kestrel live with Foxglove; walk D5 and D6 routes. Pass: no
+- [ ] **F1 — Handheld live**: run Turkey live with Foxglove; walk D5 and D6 routes. Pass: no
       resets, loop closes visibly, end-point error < 0.5 % of path length.
 - [ ] **F2 — Robot + Nav2**: navigate a sequence of 10 goals in a mapped space. Pass: ≥ 9/10
       reached, no localization jumps > 10 cm.
@@ -942,7 +942,7 @@ alongside) so failures can be replayed offline.
 
 ## Definition of "solid" (v1.0 release criteria)
 
-Kestrel v1.0 is declared when **all** of these hold, with the evidence linked from
+Turkey v1.0 is declared when **all** of these hold, with the evidence linked from
 `docs/benchmarks.md`:
 
 - [ ] **Accuracy**: EuRoC full-system ATE within 1.2× of the best published open-source

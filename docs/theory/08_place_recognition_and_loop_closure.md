@@ -29,7 +29,7 @@ explains many feature matches.
 
 ## 2. Visual words and the vocabulary tree
 
-**Descriptors.** At each keyframe Kestrel extracts ORB features [Rublee11]: FAST corners with a
+**Descriptors.** At each keyframe Turkey extracts ORB features [Rublee11]: FAST corners with a
 256-bit rotated-BRIEF binary descriptor. These are compared by **Hamming distance** (bit
 differences, a single `popcount`).
 
@@ -44,7 +44,7 @@ the tree.
 [GalvezLopez12] uses **k-majority**: each bit of a cluster centre is the majority vote of that
 bit across its members. This is the binary analogue of the mean under Hamming distance.
 
-Kestrel ships its own vocabulary **trainer** rather than ORB-SLAM's vocabulary file, which is
+Turkey ships its own vocabulary **trainer** rather than ORB-SLAM's vocabulary file, which is
 GPL-licensed (see DEV_PLAN risks). Train on images similar to your deployment (indoor IR images
 for indoor robots) for best results.
 
@@ -159,9 +159,9 @@ Cauchy), so that a wrong loop that slipped through verification is down-weighted
 obeyed. The oldest keyframe of the reference sequence is held fixed (gauge,
 [Ch. 05](05_nonlinear_least_squares.md) §7).
 
-### 6.2a How Kestrel does it: a 6-DoF graph with attitude factors
+### 6.2a How Turkey does it: a 6-DoF graph with attitude factors
 
-Kestrel's graph uses full `Pose3` nodes, which GTSAM handles directly, and keeps the 4-DoF
+Turkey's graph uses full `Pose3` nodes, which GTSAM handles directly, and keeps the 4-DoF
 behaviour with one extra factor per keyframe. **GTSAM's `Pose3AttitudeFactor`** holds the
 direction of gravity in the body frame to the VIO's, with σ = 0.005 rad
 (`loop_closure.attitude_sigma`). Loops can then move positions and yaw, the four drifting
@@ -176,7 +176,7 @@ sequences × 3 start frames, the mean 4-DoF SLAM ATE drops from 4.5 to 3.4 cm.
 ### 6.2b Loop edges with an honest covariance
 
 A loop edge's covariance decides how hard the loop pulls, and whether the χ² check (§8) can tell
-a bad loop from a good one. Kestrel computes it from the PnP solution itself
+a bad loop from a good one. Turkey computes it from the PnP solution itself
 (`LoopCloser::verify`):
 
 $$
@@ -224,7 +224,7 @@ and tracks in `odom`.
 ## 7. Sequences, relocalization and map merging
 
 A **sequence** is one continuous run of VIO with one world (odom) frame. Many systems start a
-new sequence whenever tracking fails. Kestrel's estimator instead restarts *in the same odom
+new sequence whenever tracking fails. Turkey's estimator instead restarts *in the same odom
 frame* from the IMU prediction ([Ch. 06](06_sliding_window_vio.md)), so within one run there is
 only one sequence. Any drift a failure leaves is an ordinary loop-closure problem. A new,
 unrelated frame appears when a **session** starts in a **saved map**.
@@ -242,12 +242,12 @@ unrelated frame appears when a **session** starts in a **saved map**.
   **relocalization**. VINS-Fusion's map merging and ORB-SLAM3's Atlas [Campos21] work the same
   way.
 * **Before the first cross-session match**, the live session has no known relation to the map.
-  Kestrel then publishes odometry only, and reports "not localized" instead of guessing.
+  Turkey then publishes odometry only, and reports "not localized" instead of guessing.
 
 ### 7.1 Relocalizing safely
 
 A false loop bends the map. A false relocalization is worse: the robot believes, with full
-confidence, that it is somewhere else. Kestrel therefore accepts a relocalization only when
+confidence, that it is somewhere else. Turkey therefore accepts a relocalization only when
 **two verified matches from different keyframes agree** on $T_{\text{map}\leftarrow\text{odom}}$
 (within 0.3 m and 3°, `loop_closure.reloc_agreement_*`), and that are **at least 1 s apart**
 (`reloc_min_separation_s`), so the agreement also checks the odometry between them. Two
@@ -279,7 +279,7 @@ modes are possible from the same map.
 
 ### 7.4 What a map file holds
 
-`kestrel/map/keyframe_map.hpp`. Per keyframe: session, time, optimized pose, ORB descriptors,
+`turkey/map/keyframe_map.hpp`. Per keyframe: session, time, optimized pose, ORB descriptors,
 rectified keypoints and stereo 3D points (camera frame). Per edge: endpoints, relative pose,
 noise, and whether it is odometry or a loop. Also sessions, camera and vocabulary metadata, and
 a format version. The bag-of-words vectors are *not* stored. They are recomputed from the
@@ -296,7 +296,7 @@ A place-recognition system can be judged by:
 They trade off against each other through every threshold above. In SLAM the costs are wildly
 asymmetric. A missed loop leaves some drift for a while longer. **A false loop** welds two
 different places together, and the optimized map is then wrong *everywhere*. Robust kernels on
-loop edges reduce the damage but do not eliminate it. Kestrel's acceptance criterion
+loop edges reduce the damage but do not eliminate it. Turkey's acceptance criterion
 for M5 is therefore **zero false loops** on the benchmark set, at whatever recall that allows.
 Layered checks (score, island, temporal consistency, ratio test, PnP inliers, robust pose graph)
 each remove a different kind of false positive.
@@ -308,14 +308,14 @@ the optional GPU plug-ins listed in the DEV_PLAN.
 
 ---
 
-## 9. In Kestrel
+## 9. In Turkey
 
 Libraries: **FBoW** (vocabulary tree, BoW transform), **OpenCV** (ORB, matching, PnP-RANSAC),
-**GTSAM** (iSAM2 pose graph). Kestrel adds the policy and the glue.
+**GTSAM** (iSAM2 pose graph). Turkey adds the policy and the glue.
 
 | Concept | Where |
 |---------|-------|
-| Pluggable place recognition (interface) with an FBoW backend + inverted index | `kestrel/loop/place_recognizer.hpp` (M5) |
+| Pluggable place recognition (interface) with an FBoW backend + inverted index | `turkey/loop/place_recognizer.hpp` (M5) |
 | Vocabulary training (k-means tree, k = 10, L = 5) | `apps/train_vocabulary.cpp`; recipe: train on EuRoC MH_01+MH_02, evaluate on TUM-VI |
 | ORB on keyframes, sub-pixel stereo depth (cornerSubPix + LK on the matched row) | `LoopCloser::describe()` (M5) |
 | Normalized BoW score, recent-past exclusion, temporal consistency | `LoopCloser::process()` (M5) |
@@ -324,17 +324,17 @@ Libraries: **FBoW** (vocabulary tree, BoW transform), **OpenCV** (ORB, matching,
 | Attitude factors (roll/pitch held to gravity) | `LoopCloser::addAttitude()` (M10) |
 | Loop covariance from PnP + depth uncertainty + length term; σ cap | `LoopCloser::verify()`, `loopNoise()` (M10) |
 | Loop covariance check against ground truth | `tools/analyze_loops.py` (`loops_within_3sigma`) |
-| Odometry + loop closure with REP-105 frames (map → odom → body) | `kestrel/slam_system.hpp` (M5) |
+| Odometry + loop closure with REP-105 frames (map → odom → body) | `turkey/slam_system.hpp` (M5) |
 | Loop audit against ground truth | `tools/analyze_loops.py` |
-| Map file (keyframes, descriptors, 3D points, pose graph), versioned | `kestrel/map/keyframe_map.hpp` (M6) |
+| Map file (keyframes, descriptors, 3D points, pose graph), versioned | `turkey/map/keyframe_map.hpp` (M6) |
 | Load map (fixed or refinable), relocalization by two agreeing matches, joining the map | `LoopCloser::loadMap()`, `tryRelocalize()` (M6) |
-| Save/load in the system; `localized` flag; `run_vio --save-map / --load-map` | `kestrel/slam_system.hpp` (M6) |
+| Save/load in the system; `localized` flag; `run_vio --save-map / --load-map` | `turkey/slam_system.hpp` (M6) |
 | Cross-session consistency report | `tools/relocalization_report.py` (M6) |
 | Parameters | `loop_closure:` section of the config |
 
 > **Lessons from M5 (measured on TUM-VI room2).**
 > 1. *Robust kernels on loop edges can hide the loops you need most.* With a Cauchy kernel at
->    σ = 5 cm, a genuine loop after 0.77 m of drift was a 15σ "outlier" and was ignored. Kestrel
+>    σ = 5 cm, a genuine loop after 0.77 m of drift was a 15σ "outlier" and was ignored. Turkey
 >    uses Gaussian loop edges and relies on verification to keep wrong loops out.
 > 2. *So verification must be strict.* Auditing every loop against ground truth showed that all
 >    wrong loops had 29–46 PnP inliers, while good loops had a median of 262. Requiring 80 inliers

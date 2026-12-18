@@ -294,6 +294,9 @@ void visit(V& v, LoopClosureConfig& c) {
   v.field("map_keyframe_min_distance_m", c.map_keyframe_min_distance_m);
   v.field("map_keyframe_min_angle_deg", c.map_keyframe_min_angle_deg);
   v.field("map_keyframe_max_interval_s", c.map_keyframe_max_interval_s);
+  v.field("local_search_radius_m", c.local_search_radius_m);
+  v.field("local_search_max_angle_deg", c.local_search_max_angle_deg);
+  v.field("local_search_global_every", c.local_search_global_every);
 }
 
 template <class V>
@@ -467,6 +470,10 @@ std::vector<std::string> Config::validate() const {
   require(mapping.voxel_min_distance_m >= 0 && mapping.voxel_min_angle_deg >= 0 &&
               mapping.voxel_max_interval_s > 0,
           "mapping.voxel_min_distance_m / _angle_deg must be >= 0, voxel_max_interval_s > 0");
+  require(loop_closure.local_search_radius_m >= 0 && loop_closure.local_search_max_angle_deg > 0 &&
+              loop_closure.local_search_global_every >= 1,
+          "loop_closure.local_search_radius_m must be >= 0, _max_angle_deg > 0, "
+          "_global_every >= 1");
   require(loop_closure.map_keyframe_max_interval_s > 0,
           "loop_closure.map_keyframe_max_interval_s must be > 0");
   require(loop_closure.odometry_sigma_rot > 0 && loop_closure.odometry_sigma_trans > 0 &&

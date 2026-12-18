@@ -157,5 +157,74 @@ TEST_F(LoopClosureTest, PoseGraphRemovesInjectedDrift) {
   EXPECT_TRUE((closer.mapFromOdom() * odom).equals(corrected, 1e-6));
 }
 
+/// Records which stored keyframes each query may consider (what passes `exclude`).
+class RecordingRecognizer final : public PlaceRecognizer {
+ public:
+  explicit RecordingRecognizer(std::vector<std::vector<int>>* allowed) : allowed_(allowed) {}
+  void add(int id, const cv::Mat&) override { ids_.push_back(id); }
+  std::vector<PlaceCandidate> query(const cv::Mat&, int,
+                                    const std::function<bool(int)>& exclude) const override {
+    std::vector<int> ok;
+    for (const int id : ids_) {
+      if (!exclude(id)) ok.push_back(id);
+    }
+    allowed_->push_back(ok);
+    return {};  // no loop: only the candidate set is under test
+  }
+  double score(int, int) const override { return 1.0; }
+  std::size_t size() const override { return ids_.size(); }
+  void remove(int) override {}
+
+ private:
+  std::vector<int> ids_;
+  std::vector<std::vector<int>>* allowed_;
+};
+
+TEST_F(LoopClosureTest, LocalSearchConsidersOnlyNearbyKeyframes) {
+  // 30 keyframes 0.5 m apart along x, all looking the same way; local radius 1.6 m, so a query
+  // sees its 3 predecessors (the 4th is 2 m away); every 5th query searches globally.
+  // Only the query itself is "recent" (keyframes are 1 s apart): the recent past may match.
+  config_.loop_closure.exclude_recent_s = 1e-3;
+  config_.loop_closure.local_search_radius_m = 1.6;
+  config_.loop_closure.local_search_global_every = 5;
+  std::vector<std::vector<int>> allowed;
+  LoopCloser closer(config_.loop_closure, rig_, std::make_unique<RecordingRecognizer>(&allowed));
+  const cv::Mat texture = makeScene(w_, h_, 11);
+  const StereoView images = view(texture, *rig_, gtsam::Pose3(), 3.0);
+  for (int i = 0; i < 30; ++i) {
+    closer.addKeyframe({i, static_cast<double>(i),
+                        gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(0.5 * i, 0, 0)), images.left,
+                        images.right});
+  }
+  closer.waitUntilIdle();
+  ASSERT_EQ(allowed.size(), 29u);  // the first keyframe has no predecessor and does not query
+  int global = 0;
+  for (std::size_t q = 0; q < allowed.size(); ++q) {
+    const int id = static_cast<int>(q) + 1;           // query keyframe
+    if (static_cast<int>(allowed[q].size()) == id) {  // every earlier keyframe: global
+      ++global;
+      continue;
+    }
+    for (const int other : allowed[q]) EXPECT_LE(id - other, 3) << "query " << id;
+    EXPECT_EQ(static_cast<int>(allowed[q].size()), std::min(id, 3)) << "query " << id;
+  }
+  EXPECT_GE(global, 5);  // every 5th (plus early queries that see everything anyway)
+
+  // Off (radius 0): every query sees the whole past.
+  config_.loop_closure.local_search_radius_m = 0.0;
+  allowed.clear();
+  LoopCloser global_closer(config_.loop_closure, rig_,
+                           std::make_unique<RecordingRecognizer>(&allowed));
+  for (int i = 0; i < 12; ++i) {
+    global_closer.addKeyframe({i, static_cast<double>(i),
+                               gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(0.5 * i, 0, 0)),
+                               images.left, images.right});
+  }
+  global_closer.waitUntilIdle();
+  for (std::size_t q = 0; q < allowed.size(); ++q) {
+    EXPECT_EQ(allowed[q].size(), q + 1);
+  }
+}
+
 }  // namespace
 }  // namespace kestrel

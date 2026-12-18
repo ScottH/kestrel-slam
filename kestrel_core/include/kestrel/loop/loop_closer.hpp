@@ -65,6 +65,7 @@
 #include <opencv2/core.hpp>
 #include <optional>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include "kestrel/config.hpp"
@@ -236,6 +237,10 @@ class LoopCloser {
 
   void process(KeyframeInput keyframe);
   void detectLoop(const Record& record, int previous_id);
+  /// Keyframes near the query's optimized pose (local loop search), or nullopt for a global
+  /// search (off, not yet in the map, or every local_search_global_every-th query).
+  std::optional<std::unordered_set<int>> localCandidates(int id);
+  int queries_since_global_ = 0;
   /// `disparity()` computes Q's dense disparity on first use (shared with updateVoxels()).
   void updatePersistence(int id, const cv::Mat& left, const std::function<cv::Mat()>& disparity);
   void updateVoxels(int id, const std::function<cv::Mat()>& disparity);

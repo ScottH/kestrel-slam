@@ -892,6 +892,32 @@ std::vector<LoopCloser::MapPoint> LoopCloser::mapPoints() const {
   return map_points_;
 }
 
+std::optional<std::unordered_set<int>> LoopCloser::localCandidates(int id) {
+  if (config_.local_search_radius_m <= 0) return std::nullopt;
+  if (++queries_since_global_ >= config_.local_search_global_every) {
+    queries_since_global_ = 0;
+    return std::nullopt;
+  }
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  const auto query = optimized_.find(id);
+  if (query == optimized_.end()) return std::nullopt;
+  const gtsam::Rot3& R_B_C = rig_->bodyToRectifiedLeft().rotation();
+  const auto axis = [&R_B_C](const gtsam::Pose3& T) {
+    return (T.rotation() * R_B_C).rotate(gtsam::Point3(0, 0, 1));
+  };
+  const gtsam::Point3 c_q = query->second.translation();
+  const gtsam::Point3 a_q = axis(query->second);
+  const double r2 = config_.local_search_radius_m * config_.local_search_radius_m;
+  const double min_cos = std::cos(config_.local_search_max_angle_deg * M_PI / 180.0);
+  std::unordered_set<int> near;
+  for (const auto& [other, T] : optimized_) {
+    if (other == id || (T.translation() - c_q).squaredNorm() > r2) continue;
+    if (axis(T).dot(a_q) < min_cos) continue;
+    near.insert(other);
+  }
+  return near;
+}
+
 void LoopCloser::detectLoop(const Record& record, int previous_id) {
   const int id = record.id;
 
@@ -903,8 +929,12 @@ void LoopCloser::detectLoop(const Record& record, int previous_id) {
   // keyframes of the loaded map), score normalized by the query's own neighbour.
   const double recent_cut = record.t - config_.exclude_recent_s;
   const bool relocalizing = !inGraph();
+  // Once in the map, only keyframes near where the pose graph puts us (local search), except
+  // for a periodic global query.
+  const auto local = relocalizing ? std::nullopt : localCandidates(id);
   const auto candidates = recognizer_->query(
-      record.features.descriptors, 1, [this, recent_cut, relocalizing](int other) {
+      record.features.descriptors, 1, [this, recent_cut, relocalizing, &local](int other) {
+        if (local && !local->count(other)) return true;
         const Record& r = records_.at(other);
         return r.session == session_ && (relocalizing || r.t > recent_cut);
       });

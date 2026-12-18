@@ -1074,6 +1074,7 @@ class TurkeyNode : public rclcpp::Node {
            ", \"keyframes\": " + std::to_string(kfs.size()) +
            ", \"worker_busy_per_frame\": " + std::to_string(busy_per_frame) +
            ", \"voxel_idle_rebuild_s\": " + std::to_string(idle_rebuild_s) +
+           ",\n    \"voxel_integration\": " + (lc ? lc->voxelTimingJson() : std::string("{}")) +
            ",\n    \"frame\": " + turkey_ros::spreadJson(frame, "    ") +
            ",\n    \"loop_closer_keyframe\": " + turkey_ros::spreadJson(loop, "    ") +
            ",\n    \"map_thread\": " +

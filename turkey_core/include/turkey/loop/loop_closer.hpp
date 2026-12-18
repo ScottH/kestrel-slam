@@ -148,6 +148,9 @@ class LoopCloser {
   std::vector<KeyframeTiming> keyframeTimings() const;
   /// Sliced-rebuild time the voxel thread spent while it had no scan to integrate [s].
   double voxelIdleRebuildSeconds() const;
+  /// Voxel integration time by stage, summed over every live scan (not rebuilds), as JSON
+  /// (thread-safe).
+  std::string voxelTimingJson() const;
   /// Optimized keyframe poses in the map frame: (keyframe id, time, pose). By default only the
   /// current session's keyframes (those already in the graph).
   std::vector<std::tuple<int, double, gtsam::Pose3>> keyframePoses(bool include_map = false) const;

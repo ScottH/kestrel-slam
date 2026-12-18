@@ -23,6 +23,7 @@
 #include <opencv2/imgproc.hpp>
 #include <opencv2/video/tracking.hpp>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 
 #include "turkey/common/logging.hpp"
@@ -754,6 +755,18 @@ std::vector<LoopCloser::KeyframeTiming> LoopCloser::keyframeTimings() const {
   return out;
 }
 
+std::string LoopCloser::voxelTimingJson() const {
+  if (!voxels_) return "{}";
+  std::lock_guard<std::mutex> lock(voxel_mutex_);
+  const auto& tt = voxels_->totalTiming();
+  std::ostringstream o;
+  o << "{\"scans\": " << voxels_->scans() << ", \"rays_s\": " << tt.rays_ms / 1000
+    << ", \"update_s\": " << tt.update_ms / 1000 << ", \"changes_s\": " << tt.changes_ms / 1000
+    << ", \"maintenance_s\": " << tt.maintenance_ms / 1000 << ", \"endpoints\": " << tt.endpoints
+    << ", \"free_cells\": " << tt.free_cells << "}";
+  return o.str();
+}
+
 double LoopCloser::voxelIdleRebuildSeconds() const {
   std::lock_guard<std::mutex> lock(state_mutex_);
   return voxel_idle_rebuild_ms_ / 1000.0;
@@ -881,7 +894,6 @@ void LoopCloser::maybeRebuildVoxels(double t, bool force) {
   {
     std::lock_guard<std::mutex> lock(voxel_mutex_);  // (finalizeVoxels() may call from outside)
     if (!force && t - last_rebuild_check_t_ < 5.0) return;
-    if (!force && voxels_->rebuilding()) return;  // one at a time; the next check sees new poses
     last_rebuild_check_t_ = t;
   }
   std::vector<std::pair<int, gtsam::Pose3>> poses;
@@ -1060,8 +1072,9 @@ void LoopCloser::detectLoop(const Record& record, int previous_id) {
       record.features.descriptors, 1, [this, recent_cut, relocalizing, &local](int other) {
         if (local && !local->count(other)) return true;
         const Record& r = records_.at(other);
-        // Localization only: matches against the map's keyframes, never the session's own.
-        return r.session == session_ && (frozen() || relocalizing || r.t > recent_cut);
+        // (Localization only, too: loops within the session correct its drift where it leaves
+        // the map; its keyframes never join the saved map.)
+        return r.session == session_ && (relocalizing || r.t > recent_cut);
       });
   const double neighbour = recognizer_->score(id, previous_id);
   if (candidates.empty() || neighbour < 0.01) {

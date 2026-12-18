@@ -137,7 +137,7 @@ class VoxelMap {
   std::size_t trackedVoxels() const;
   /// Points kept for rebuilds, over all stored scans.
   std::size_t storedPoints() const;
-  /// Octree nodes (after pruning) and the octree's memory [bytes].
+  /// Octree nodes (after pruning) and the octree's memory [bytes] as of the last maintain().
   std::size_t treeNodes() const;
   std::size_t treeBytes() const;
 
@@ -188,6 +188,7 @@ class VoxelMap {
   std::size_t next_pos_ = 0;               ///< next stored scan to re-integrate into next_
   std::unordered_map<int, gtsam::Pose3> next_poses_;
   int appeared_ = 0, disappeared_ = 0;
+  std::size_t tree_bytes_ = 0;  ///< treeBytes(), refreshed at maintain() / load()
   struct Index;  // see indexTouch()
   std::unique_ptr<Index> index_;
   bool indexing_ = true;  ///< false while apply() writes the map being rebuilt
